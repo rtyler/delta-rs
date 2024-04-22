@@ -8,7 +8,7 @@ DAT_VERSION := 0.0.2
 .PHONY: setup-venv
 setup-venv: ## Setup the virtualenv
 	$(info --- Setup virtualenv ---)
-	python -m venv $(VENV)
+	python3 -m venv $(VENV)
 
 .PHONY: setup
 setup: ## Setup the requirements
@@ -75,11 +75,11 @@ check-python: ## Run check on Python
 .PHONY: unit-test
 unit-test: ## Run unit test
 	$(info --- Run Python unit-test ---)
-	python -m pytest --doctest-modules 
+	python3 -m pytest --doctest-modules 
 
 .PHONY: test-pyspark
 test-pyspark:
-	python -m pytest -m 'pyspark and integration'
+	python3 -m pytest -m 'pyspark and integration'
 
 .PHONY: build-documentation
 build-documentation: ## Build documentation with Sphinx

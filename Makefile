@@ -1,0 +1,32 @@
+
+.PHONY: help
+help: ## Show this help
+	@egrep -h '\s##\s' $(MAKEFILE_LIST) | sort | awk 'BEGIN {FS = ":.*?## "}; {printf "\033[36m%-20s\033[0m %s\n", $$1, $$2}'
+
+
+export CARGO_INCREMENTAL = 0
+export RUSTFLAGS = -C debuginfo=line-tables-only
+export PATH :=$(HOME)/.cargo/bin:$(PATH)
+
+.PHONY: clean lint check test
+
+clean: ## Clean up 
+	cargo clean
+
+lint: ## Run the cargo-based lint and clippy
+	cargo clippy \
+		--features azure,datafusion,s3,gcs,glue \
+		--tests
+
+check: ## Run cargo checks
+	cargo check --no-default-features --features rustls
+
+
+test: ## Run various flavors of cargo test
+	cargo test
+	cargo test --features datafusion,azure,s3
+
+
+doc: ## Generate documentation
+	cargo doc \
+		--features azure,datafusion,s3,gcs,glue
