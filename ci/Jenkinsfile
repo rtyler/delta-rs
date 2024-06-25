@@ -61,7 +61,7 @@ pipeline {
               sh 'git rev-parse --short upstream/main > upstream-sha.txt'
               archiveArtifacts artifacts: 'upstream-sha.txt', fingerprint: true
               withCredentials([gitUsernamePassword(credentialsId: 'jenkins-agent-gitea', gitToolName: 'Default')]) {
-              sh 'git push origin'
+              sh "git push origin HEAD:${GIT_BRANCH}"
 }
             }
           }
