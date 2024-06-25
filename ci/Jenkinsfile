@@ -52,14 +52,17 @@ pipeline {
             }
           }
 
-          stage('Rebase on upstream') {
+          stage('Merge upstream') {
             steps {
               sh 'git remote remove upstream || true'
               sh 'git remote add -f upstream https://github.com/delta-io/delta-rs'
-              sh 'git rebase upstream/main'
+              sh 'git merge upstream/main'
               echo 'Capturing the upstream SHA1 for reference'
               sh 'git rev-parse --short upstream/main > upstream-sha.txt'
               archiveArtifacts artifacts: 'upstream-sha.txt', fingerprint: true
+              withCredentials([gitUsernamePassword(credentialsId: 'jenkins-agent-gitea', gitToolName: 'Default')]) {
+              sh 'git push origin'
+}
             }
           }
 
