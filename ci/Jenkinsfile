@@ -6,11 +6,6 @@
 pipeline {
   agent none
 
-  triggers {
-    // Build frequently to pick up new changes
-    cron('H 0,8,16 * * *')
-  }
-
   options {
     timeout(time: 4, unit: 'HOURS')
     buildDiscarder(logRotator(daysToKeepStr: '90'))
@@ -49,20 +44,6 @@ pipeline {
             steps {
               echo 'Clean before every build'
               sh 'gmake clean'
-            }
-          }
-
-          stage('Merge upstream') {
-            steps {
-              sh 'git remote remove upstream || true'
-              sh 'git remote add -f upstream https://github.com/delta-io/delta-rs'
-              sh 'git merge upstream/main'
-              echo 'Capturing the upstream SHA1 for reference'
-              sh 'git rev-parse --short upstream/main > upstream-sha.txt'
-              archiveArtifacts artifacts: 'upstream-sha.txt', fingerprint: true
-              withCredentials([gitUsernamePassword(credentialsId: 'jenkins-agent-gitea', gitToolName: 'Default')]) {
-              sh "git push origin HEAD:${GIT_BRANCH}"
-}
             }
           }
 
