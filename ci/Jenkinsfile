@@ -18,6 +18,39 @@ pipeline {
     RUSTFLAGS = '-C debuginfo=none'
   }
 
+  post {
+    success {
+      unarchive mapping: ['target/' : 'uploaded']
+      script {
+          def files = sh(script: '(cd uploaded/wheels && ls *.whl)', returnStdout: true)
+          blocks = [
+            [
+              "type": "section",
+              "text": [
+                "type": "mrkdwn",
+                "text": ":snake: There are new Python wheels for anybody wanted to test the latest and _greatest_!"
+              ]
+            ],
+              [
+              "type": "divider"
+            ],
+            [
+              "type": "section",
+              "text": [
+                "type": "mrkdwn",
+                "text": files.split('\n').collect { "* <https://dist.buoyantdata.com/artifacts/delta-rs/main/${env.BUILD_NUMBER}/${it}|${it}>" }.join('\n')
+              ]
+            ],
+              [
+              "type": "divider"
+            ],
+          ]
+
+          slackSend(channel: "#test-ci", blocks: blocks)
+      }
+    }
+  }
+
   stages {
     stage('Rust') {
       failFast true
