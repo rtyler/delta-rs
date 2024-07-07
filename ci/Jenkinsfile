@@ -33,7 +33,7 @@ pipeline {
                 "type": "section",
                 "text": [
                   "type": "mrkdwn",
-                  "text": ":snake: There are new Python wheels for anybody wanted to test the latest and _greatest_!"
+                  "text": ":snake: Here are some fresh Python wheels for anybody who wants to test the latest and _greatest_!"
                 ]
               ],
                 [
@@ -51,7 +51,7 @@ pipeline {
               ],
             ]
 
-            slackSend(channel: "#test-ci", blocks: blocks)
+            slackSend(channel: "#delta-rs", blocks: blocks)
         }
       }
     }
