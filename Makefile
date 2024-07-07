@@ -12,6 +12,7 @@ export PATH :=$(HOME)/.cargo/bin:$(PATH)
 
 clean: ## Clean up 
 	cargo clean
+	rm -f Cargo.lock
 
 lint: ## Run the cargo-based lint and clippy
 	cargo clippy \
