@@ -18,6 +18,7 @@ pipeline {
     RUSTFLAGS = '-C debuginfo=none'
   }
 
+  /*
   post {
     success {
       node('freebsd') {
@@ -56,6 +57,7 @@ pipeline {
       }
     }
   }
+  */
 
   stages {
     stage('Rust') {
