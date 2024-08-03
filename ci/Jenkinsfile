@@ -20,7 +20,9 @@ pipeline {
 
   post {
     always {
-      ircNotify targets: '#buoyantdata'
+      node('freebsd') {
+        ircNotify targets: '#buoyantdata'
+      }
     }
   }
 
