@@ -18,6 +18,12 @@ pipeline {
     RUSTFLAGS = '-C debuginfo=none'
   }
 
+  post {
+    always {
+      ircNotify targets: '#buoyantdata'
+    }
+  }
+
   /*
   post {
     success {
