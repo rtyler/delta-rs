@@ -26,8 +26,12 @@ pipeline {
     }
   }
 
-  /*
   post {
+    regression {
+      node('freebsd') {
+        slackSend(channel: '#buoyant-notifications', message: "Failed to build! ${env.JOB_NAME} -- ${env.BUILD_URL}")
+      }
+    }
     success {
       node('freebsd') {
         script {
@@ -60,12 +64,11 @@ pipeline {
               ],
             ]
 
-            slackSend(channel: "#delta-rs", blocks: blocks)
+            slackSend(channel: "#buoyant-notifications", blocks: blocks)
         }
       }
     }
   }
-  */
 
   stages {
     stage('Rust') {
