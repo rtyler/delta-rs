@@ -24,9 +24,7 @@ pipeline {
         ircNotify targets: '#buoyantdata'
       }
     }
-  }
 
-  post {
     regression {
       node('freebsd') {
         slackSend(channel: '#buoyant-notifications', message: "Failed to build! ${env.JOB_NAME} -- ${env.BUILD_URL}")
