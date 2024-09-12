@@ -25,13 +25,14 @@ pipeline {
       }
     }
 
-    regression {
+    failure {
       node('freebsd') {
         slackSend(channel: '#buoyant-notifications', message: "Failed to build! ${env.JOB_NAME} -- ${env.BUILD_URL}")
       }
     }
     success {
       node('freebsd') {
+        /*
         script {
             [
               'aarch64-unknown-linux-gnu-manylinux2014',
@@ -63,6 +64,8 @@ pipeline {
             ]
 
             slackSend(channel: "#buoyant-notifications", blocks: blocks)
+            */
+            slackSend(channel: '#buoyant-notifications', message: "Looking good! ${env.JOB_NAME} -- ${env.BUILD_URL}")
         }
       }
     }
