@@ -149,6 +149,36 @@ class PostCommitHookProperties:
 
 
 @dataclass(init=True)
+class CommitProperties:
+    """The commit properties. Controls the behaviour of the commit."""
+
+    def __init__(
+        self,
+        custom_metadata: Optional[Dict[str, str]] = None,
+        max_commit_retries: Optional[int] = None,
+    ):
+        """Custom metadata to be stored in the commit. Controls the number of retries for the commit.
+
+        Args:
+            custom_metadata: custom metadata that will be added to the transaction commit.
+            max_commit_retries: maximum number of times to retry the transaction commit.
+        """
+        self.custom_metadata = custom_metadata
+        self.max_commit_retries = max_commit_retries
+
+
+def _commit_properties_from_custom_metadata(
+    maybe_properties: Optional[CommitProperties], custom_metadata: Dict[str, str]
+) -> CommitProperties:
+    if maybe_properties is not None:
+        if maybe_properties.custom_metadata is None:
+            maybe_properties.custom_metadata = custom_metadata
+            return maybe_properties
+        return maybe_properties
+    return CommitProperties(custom_metadata=custom_metadata)
+
+
+@dataclass(init=True)
 class BloomFilterProperties:
     """The Bloom Filter Properties instance for the Rust parquet writer."""
 
@@ -744,6 +774,7 @@ class DeltaTable:
         enforce_retention_duration: bool = True,
         custom_metadata: Optional[Dict[str, str]] = None,
         post_commithook_properties: Optional[PostCommitHookProperties] = None,
+        commit_properties: Optional[CommitProperties] = None,
     ) -> List[str]:
         """
         Run the Vacuum command on the Delta Table: list and delete files no longer referenced by the Delta table and are older than the retention threshold.
@@ -752,11 +783,22 @@ class DeltaTable:
             retention_hours: the retention threshold in hours, if none then the value from `delta.deletedFileRetentionDuration` is used or default of 1 week otherwise.
             dry_run: when activated, list only the files, delete otherwise
             enforce_retention_duration: when disabled, accepts retention hours smaller than the value from `delta.deletedFileRetentionDuration`.
-            custom_metadata: custom metadata that will be added to the transaction commit.
+            custom_metadata: Deprecated and will be removed in future versions. Use commit_properties instead.
             post_commithook_properties: properties for the post commit hook. If None, default values are used.
+            commit_properties: properties of the transaction commit. If None, default values are used.
         Returns:
             the list of files no longer referenced by the Delta Table and are older than the retention threshold.
         """
+        if custom_metadata:
+            warnings.warn(
+                "custom_metadata is deprecated, please use commit_properties instead.",
+                category=DeprecationWarning,
+                stacklevel=2,
+            )
+            commit_properties = _commit_properties_from_custom_metadata(
+                commit_properties, custom_metadata
+            )
+
         if retention_hours:
             if retention_hours < 0:
                 raise ValueError("The retention periods should be positive.")
@@ -765,7 +807,7 @@ class DeltaTable:
             dry_run,
             retention_hours,
             enforce_retention_duration,
-            custom_metadata,
+            commit_properties,
             post_commithook_properties,
         )
 
@@ -780,6 +822,7 @@ class DeltaTable:
         error_on_type_mismatch: bool = True,
         custom_metadata: Optional[Dict[str, str]] = None,
         post_commithook_properties: Optional[PostCommitHookProperties] = None,
+        commit_properties: Optional[CommitProperties] = None,
     ) -> Dict[str, Any]:
         """`UPDATE` records in the Delta Table that matches an optional predicate. Either updates or new_values needs
         to be passed for it to execute.
@@ -790,8 +833,9 @@ class DeltaTable:
             predicate: a logical expression.
             writer_properties: Pass writer properties to the Rust parquet writer.
             error_on_type_mismatch: specify if update will return error if data types are mismatching :default = True
-            custom_metadata: custom metadata that will be added to the transaction commit.
+            custom_metadata: Deprecated and will be removed in future versions. Use commit_properties instead.
             post_commithook_properties: properties for the post commit hook. If None, default values are used.
+            commit_properties: properties of the transaction commit. If None, default values are used.
         Returns:
             the metrics from update
 
@@ -833,6 +877,16 @@ class DeltaTable:
             {'num_added_files': 1, 'num_removed_files': 1, 'num_updated_rows': 1, 'num_copied_rows': 2, 'execution_time_ms': ..., 'scan_time_ms': ...}
             ```
         """
+        if custom_metadata:
+            warnings.warn(
+                "custom_metadata is deprecated, please use commit_properties instead.",
+                category=DeprecationWarning,
+                stacklevel=2,
+            )
+            commit_properties = _commit_properties_from_custom_metadata(
+                commit_properties, custom_metadata
+            )
+
         if updates is None and new_values is not None:
             updates = {}
             for key, value in new_values.items():
@@ -869,7 +923,7 @@ class DeltaTable:
             predicate,
             writer_properties,
             safe_cast=not error_on_type_mismatch,
-            custom_metadata=custom_metadata,
+            commit_properties=commit_properties,
             post_commithook_properties=post_commithook_properties,
         )
         return json.loads(metrics)
@@ -913,6 +967,7 @@ class DeltaTable:
         large_dtypes: Optional[bool] = None,
         custom_metadata: Optional[Dict[str, str]] = None,
         post_commithook_properties: Optional[PostCommitHookProperties] = None,
+        commit_properties: Optional[CommitProperties] = None,
     ) -> "TableMerger":
         """Pass the source data which you want to merge on the target delta table, providing a
         predicate in SQL query like format. You can also specify on what to do when the underlying data types do not
@@ -927,12 +982,23 @@ class DeltaTable:
             writer_properties: Pass writer properties to the Rust parquet writer
             large_dtypes: Deprecated, will be removed in 1.0
             arrow_schema_conversion_mode: Large converts all types of data schema into Large Arrow types, passthrough keeps string/binary/list types untouched
-            custom_metadata: custom metadata that will be added to the transaction commit.
+            custom_metadata: Deprecated and will be removed in future versions. Use commit_properties instead.
             post_commithook_properties: properties for the post commit hook. If None, default values are used.
+            commit_properties: properties for the commit. If None, default values are used.
 
         Returns:
             TableMerger: TableMerger Object
         """
+        if custom_metadata:
+            warnings.warn(
+                "custom_metadata is deprecated, please use commit_properties instead.",
+                category=DeprecationWarning,
+                stacklevel=2,
+            )
+            commit_properties = _commit_properties_from_custom_metadata(
+                commit_properties, custom_metadata
+            )
+
         if large_dtypes:
             warnings.warn(
                 "large_dtypes is deprecated",
@@ -976,7 +1042,7 @@ class DeltaTable:
             target_alias=target_alias,
             safe_cast=not error_on_type_mismatch,
             writer_properties=writer_properties,
-            custom_metadata=custom_metadata,
+            commit_properties=commit_properties,
             post_commithook_properties=post_commithook_properties,
         )
         return TableMerger(py_merge_builder, self._table)
@@ -988,6 +1054,7 @@ class DeltaTable:
         ignore_missing_files: bool = False,
         protocol_downgrade_allowed: bool = False,
         custom_metadata: Optional[Dict[str, str]] = None,
+        commit_properties: Optional[CommitProperties] = None,
     ) -> Dict[str, Any]:
         """
         Run the Restore command on the Delta Table: restore table to a given version or datetime.
@@ -996,24 +1063,35 @@ class DeltaTable:
             target: the expected version will restore, which represented by int, date str or datetime.
             ignore_missing_files: whether the operation carry on when some data files missing.
             protocol_downgrade_allowed: whether the operation when protocol version upgraded.
-            custom_metadata: custom metadata that will be added to the transaction commit.
+            custom_metadata: Deprecated and will be removed in future versions. Use commit_properties instead.
+            commit_properties: properties of the transaction commit. If None, default values are used.
 
         Returns:
             the metrics from restore.
         """
+        if custom_metadata:
+            warnings.warn(
+                "custom_metadata is deprecated, please use commit_properties instead.",
+                category=DeprecationWarning,
+                stacklevel=2,
+            )
+            commit_properties = _commit_properties_from_custom_metadata(
+                commit_properties, custom_metadata
+            )
+
         if isinstance(target, datetime):
             metrics = self._table.restore(
                 target.isoformat(),
                 ignore_missing_files=ignore_missing_files,
                 protocol_downgrade_allowed=protocol_downgrade_allowed,
-                custom_metadata=custom_metadata,
+                commit_properties=commit_properties,
             )
         else:
             metrics = self._table.restore(
                 target,
                 ignore_missing_files=ignore_missing_files,
                 protocol_downgrade_allowed=protocol_downgrade_allowed,
-                custom_metadata=custom_metadata,
+                commit_properties=commit_properties,
             )
         return json.loads(metrics)
 
@@ -1242,6 +1320,7 @@ class DeltaTable:
         writer_properties: Optional[WriterProperties] = None,
         custom_metadata: Optional[Dict[str, str]] = None,
         post_commithook_properties: Optional[PostCommitHookProperties] = None,
+        commit_properties: Optional[CommitProperties] = None,
     ) -> Dict[str, Any]:
         """Delete records from a Delta Table that statisfy a predicate.
 
@@ -1253,14 +1332,28 @@ class DeltaTable:
         Args:
             predicate: a SQL where clause. If not passed, will delete all rows.
             writer_properties: Pass writer properties to the Rust parquet writer.
-            custom_metadata: custom metadata that will be added to the transaction commit.
+            custom_metadata: Deprecated and will be removed in future versions. Use commit_properties instead.
             post_commithook_properties: properties for the post commit hook. If None, default values are used.
+            commit_properties: properties of the transaction commit. If None, default values are used.
 
         Returns:
             the metrics from delete.
         """
+        if custom_metadata:
+            warnings.warn(
+                "custom_metadata is deprecated, please use commit_properties instead.",
+                category=DeprecationWarning,
+                stacklevel=2,
+            )
+            commit_properties = _commit_properties_from_custom_metadata(
+                commit_properties, custom_metadata
+            )
+
         metrics = self._table.delete(
-            predicate, writer_properties, custom_metadata, post_commithook_properties
+            predicate,
+            writer_properties,
+            commit_properties,
+            post_commithook_properties,
         )
         return json.loads(metrics)
 
@@ -1269,6 +1362,7 @@ class DeltaTable:
         dry_run: bool = False,
         custom_metadata: Optional[Dict[str, str]] = None,
         post_commithook_properties: Optional[PostCommitHookProperties] = None,
+        commit_properties: Optional[CommitProperties] = None,
     ) -> Dict[str, Any]:
         """Repair the Delta Table by auditing active files that do not exist in the underlying
         filesystem and removes them. This can be useful when there are accidental deletions or corrupted files.
@@ -1279,8 +1373,9 @@ class DeltaTable:
 
         Args:
             dry_run: when activated, list only the files, otherwise add remove actions to transaction log. Defaults to False.
-            custom_metadata: custom metadata that will be added to the transaction commit.
+            custom_metadata: Deprecated and will be removed in future versions. Use commit_properties instead.
             post_commithook_properties: properties for the post commit hook. If None, default values are used.
+            commit_properties: properties of the transaction commit. If None, default values are used.
 
         Returns:
             The metrics from repair (FSCK) action.
@@ -1296,8 +1391,20 @@ class DeltaTable:
             {'dry_run': False, 'files_removed': ['6-0d084325-6885-4847-b008-82c1cf30674c-0.parquet', 5-4fba1d3e-3e20-4de1-933d-a8e13ac59f53-0.parquet']}
             ```
         """
+        if custom_metadata:
+            warnings.warn(
+                "custom_metadata is deprecated, please use commit_properties instead.",
+                category=DeprecationWarning,
+                stacklevel=2,
+            )
+            commit_properties = _commit_properties_from_custom_metadata(
+                commit_properties, custom_metadata
+            )
+
         metrics = self._table.repair(
-            dry_run, custom_metadata, post_commithook_properties
+            dry_run,
+            commit_properties,
+            post_commithook_properties,
         )
         return json.loads(metrics)
 
@@ -1689,13 +1796,15 @@ class TableAlterer:
         fields: Union[DeltaField, List[DeltaField]],
         custom_metadata: Optional[Dict[str, str]] = None,
         post_commithook_properties: Optional[PostCommitHookProperties] = None,
+        commit_properties: Optional[CommitProperties] = None,
     ) -> None:
         """Add new columns and/or update the fields of a stuctcolumn
 
         Args:
             fields: fields to merge into schema
-            custom_metadata: custom metadata that will be added to the transaction commit.
+            custom_metadata: Deprecated and will be removed in future versions. Use commit_properties instead.
             post_commithook_properties: properties for the post commit hook. If None, default values are used.
+            commit_properties: properties of the transaction commit. If None, default values are used.
 
         Example:
             ```python
@@ -1711,11 +1820,23 @@ class TableAlterer:
             )
             ```
         """
+        if custom_metadata:
+            warnings.warn(
+                "custom_metadata is deprecated, please use commit_properties instead.",
+                category=DeprecationWarning,
+                stacklevel=2,
+            )
+            commit_properties = _commit_properties_from_custom_metadata(
+                commit_properties, custom_metadata
+            )
+
         if isinstance(fields, DeltaField):
             fields = [fields]
 
         self.table._table.add_columns(
-            fields, custom_metadata, post_commithook_properties
+            fields,
+            commit_properties,
+            post_commithook_properties,
         )
 
     def add_constraint(
@@ -1723,14 +1844,16 @@ class TableAlterer:
         constraints: Dict[str, str],
         custom_metadata: Optional[Dict[str, str]] = None,
         post_commithook_properties: Optional[PostCommitHookProperties] = None,
+        commit_properties: Optional[CommitProperties] = None,
     ) -> None:
         """
         Add constraints to the table. Limited to `single constraint` at once.
 
         Args:
             constraints: mapping of constraint name to SQL-expression to evaluate on write
-            custom_metadata: custom metadata that will be added to the transaction commit.
+            custom_metadata: Deprecated and will be removed in future versions. Use commit_properties instead.
             post_commithook_properties: properties for the post commit hook. If None, default values are used.
+            commit_properties: properties of the transaction commit. If None, default values are used.
 
         Example:
             ```python
@@ -1747,6 +1870,16 @@ class TableAlterer:
             {'delta.constraints.value_gt_5': 'value > 5'}
             ```
         """
+        if custom_metadata:
+            warnings.warn(
+                "custom_metadata is deprecated, please use commit_properties instead.",
+                category=DeprecationWarning,
+                stacklevel=2,
+            )
+            commit_properties = _commit_properties_from_custom_metadata(
+                commit_properties, custom_metadata
+            )
+
         if len(constraints.keys()) > 1:
             raise ValueError(
                 """add_constraints is limited to a single constraint addition at once for now. 
@@ -1754,7 +1887,9 @@ class TableAlterer:
             )
 
         self.table._table.add_constraints(
-            constraints, custom_metadata, post_commithook_properties
+            constraints,
+            commit_properties,
+            post_commithook_properties,
         )
 
     def drop_constraint(
@@ -1763,6 +1898,7 @@ class TableAlterer:
         raise_if_not_exists: bool = True,
         custom_metadata: Optional[Dict[str, str]] = None,
         post_commithook_properties: Optional[PostCommitHookProperties] = None,
+        commit_properties: Optional[CommitProperties] = None,
     ) -> None:
         """
         Drop constraints from a table. Limited to `single constraint` at once.
@@ -1770,8 +1906,9 @@ class TableAlterer:
         Args:
             name: constraint name which to drop.
             raise_if_not_exists: set if should raise if not exists.
-            custom_metadata: custom metadata that will be added to the transaction commit.
+            custom_metadata: Deprecated and will be removed in future versions. Use commit_properties instead.
             post_commithook_properties: properties for the post commit hook. If None, default values are used.
+            commit_properties: properties of the transaction commit. If None, default values are used.
 
         Example:
             ```python
@@ -1792,8 +1929,21 @@ class TableAlterer:
             {}
             ```
         """
+        if custom_metadata:
+            warnings.warn(
+                "custom_metadata is deprecated, please use commit_properties instead.",
+                category=DeprecationWarning,
+                stacklevel=2,
+            )
+            commit_properties = _commit_properties_from_custom_metadata(
+                commit_properties, custom_metadata
+            )
+
         self.table._table.drop_constraints(
-            name, raise_if_not_exists, custom_metadata, post_commithook_properties
+            name,
+            raise_if_not_exists,
+            commit_properties,
+            post_commithook_properties,
         )
 
     def set_table_properties(
@@ -1801,6 +1951,7 @@ class TableAlterer:
         properties: Dict[str, str],
         raise_if_not_exists: bool = True,
         custom_metadata: Optional[Dict[str, str]] = None,
+        commit_properties: Optional[CommitProperties] = None,
     ) -> None:
         """
         Set properties from the table.
@@ -1808,7 +1959,8 @@ class TableAlterer:
         Args:
             properties: properties which set
             raise_if_not_exists: set if should raise if not exists.
-            custom_metadata: custom metadata that will be added to the transaction commit.
+            custom_metadata: Deprecated and will be removed in future versions. Use commit_properties instead.
+            commit_properties: properties of the transaction commit. If None, default values are used.
 
         Example:
             ```python
@@ -1825,8 +1977,20 @@ class TableAlterer:
             dt.alter.set_table_properties({"delta.enableChangeDataFeed": "true"})
             ```
         """
+        if custom_metadata:
+            warnings.warn(
+                "custom_metadata is deprecated, please use commit_properties instead.",
+                category=DeprecationWarning,
+                stacklevel=2,
+            )
+            commit_properties = _commit_properties_from_custom_metadata(
+                commit_properties, custom_metadata
+            )
+
         self.table._table.set_table_properties(
-            properties, raise_if_not_exists, custom_metadata
+            properties,
+            raise_if_not_exists,
+            commit_properties,
         )
 
 
@@ -1845,6 +2009,7 @@ class TableOptimizer:
         writer_properties: Optional[WriterProperties] = None,
         custom_metadata: Optional[Dict[str, str]] = None,
         post_commithook_properties: Optional[PostCommitHookProperties] = None,
+        commit_properties: Optional[CommitProperties] = None,
     ) -> Dict[str, Any]:
         """
         Compacts small files to reduce the total number of files in the table.
@@ -1867,8 +2032,9 @@ class TableOptimizer:
                                     created. Interval is useful for long running executions. Set to 0 or timedelta(0), if you
                                     want a commit per partition.
             writer_properties: Pass writer properties to the Rust parquet writer.
-            custom_metadata: custom metadata that will be added to the transaction commit.
+            custom_metadata: Deprecated and will be removed in future versions. Use commit_properties instead.
             post_commithook_properties: properties for the post commit hook. If None, default values are used.
+            commit_properties: properties of the transaction commit. If None, default values are used.
 
         Returns:
             the metrics from optimize
@@ -1889,6 +2055,16 @@ class TableOptimizer:
             {'numFilesAdded': 1, 'numFilesRemoved': 2, 'filesAdded': ..., 'filesRemoved': ..., 'partitionsOptimized': 1, 'numBatches': 2, 'totalConsideredFiles': 2, 'totalFilesSkipped': 0, 'preserveInsertionOrder': True}
             ```
         """
+        if custom_metadata:
+            warnings.warn(
+                "custom_metadata is deprecated, please use commit_properties instead.",
+                category=DeprecationWarning,
+                stacklevel=2,
+            )
+            commit_properties = _commit_properties_from_custom_metadata(
+                commit_properties, custom_metadata
+            )
+
         if isinstance(min_commit_interval, timedelta):
             min_commit_interval = int(min_commit_interval.total_seconds())
 
@@ -1898,7 +2074,7 @@ class TableOptimizer:
             max_concurrent_tasks,
             min_commit_interval,
             writer_properties,
-            custom_metadata,
+            commit_properties,
             post_commithook_properties,
         )
         self.table.update_incremental()
@@ -1915,6 +2091,7 @@ class TableOptimizer:
         writer_properties: Optional[WriterProperties] = None,
         custom_metadata: Optional[Dict[str, str]] = None,
         post_commithook_properties: Optional[PostCommitHookProperties] = None,
+        commit_properties: Optional[CommitProperties] = None,
     ) -> Dict[str, Any]:
         """
         Reorders the data using a Z-order curve to improve data skipping.
@@ -1935,8 +2112,9 @@ class TableOptimizer:
                                     created. Interval is useful for long running executions. Set to 0 or timedelta(0), if you
                                     want a commit per partition.
             writer_properties: Pass writer properties to the Rust parquet writer.
-            custom_metadata: custom metadata that will be added to the transaction commit.
+            custom_metadata: Deprecated and will be removed in future versions. Use commit_properties instead.
             post_commithook_properties: properties for the post commit hook. If None, default values are used.
+            commit_properties: properties of the transaction commit. If None, default values are used.
 
         Returns:
             the metrics from optimize
@@ -1957,6 +2135,16 @@ class TableOptimizer:
             {'numFilesAdded': 1, 'numFilesRemoved': 2, 'filesAdded': ..., 'filesRemoved': ..., 'partitionsOptimized': 0, 'numBatches': 1, 'totalConsideredFiles': 2, 'totalFilesSkipped': 0, 'preserveInsertionOrder': True}
             ```
         """
+        if custom_metadata:
+            warnings.warn(
+                "custom_metadata is deprecated, please use commit_properties instead.",
+                category=DeprecationWarning,
+                stacklevel=2,
+            )
+            commit_properties = _commit_properties_from_custom_metadata(
+                commit_properties, custom_metadata
+            )
+
         if isinstance(min_commit_interval, timedelta):
             min_commit_interval = int(min_commit_interval.total_seconds())
 
@@ -1968,7 +2156,7 @@ class TableOptimizer:
             max_spill_size,
             min_commit_interval,
             writer_properties,
-            custom_metadata,
+            commit_properties,
             post_commithook_properties,
         )
         self.table.update_incremental()

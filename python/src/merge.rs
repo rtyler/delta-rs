@@ -17,8 +17,8 @@ use std::sync::Arc;
 use crate::error::PythonError;
 use crate::utils::rt;
 use crate::{
-    maybe_create_commit_properties, set_writer_properties, PyPostCommitHookProperties,
-    PyWriterProperties,
+    maybe_create_commit_properties, set_writer_properties, PyCommitProperties,
+    PyPostCommitHookProperties, PyWriterProperties,
 };
 
 #[pyclass(module = "deltalake._internal")]
@@ -43,7 +43,7 @@ impl PyMergeBuilder {
         safe_cast: bool,
         writer_properties: Option<PyWriterProperties>,
         post_commithook_properties: Option<PyPostCommitHookProperties>,
-        custom_metadata: Option<HashMap<String, String>>,
+        commit_properties: Option<PyCommitProperties>,
     ) -> DeltaResult<Self> {
         let ctx = SessionContext::new();
         let schema = source.schema();
@@ -68,7 +68,7 @@ impl PyMergeBuilder {
         }
 
         if let Some(commit_properties) =
-            maybe_create_commit_properties(custom_metadata, post_commithook_properties)
+            maybe_create_commit_properties(commit_properties, post_commithook_properties)
         {
             cmd = cmd.with_commit_properties(commit_properties);
         }

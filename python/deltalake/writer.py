@@ -52,9 +52,11 @@ from .table import (
     MAX_SUPPORTED_PYARROW_WRITER_VERSION,
     NOT_SUPPORTED_PYARROW_WRITER_VERSIONS,
     SUPPORTED_WRITER_FEATURES,
+    CommitProperties,
     DeltaTable,
     PostCommitHookProperties,
     WriterProperties,
+    _commit_properties_from_custom_metadata,
 )
 
 try:
@@ -124,6 +126,7 @@ def write_deltalake(
     engine: Literal["pyarrow"] = ...,
     custom_metadata: Optional[Dict[str, str]] = ...,
     post_commithook_properties: Optional[PostCommitHookProperties] = ...,
+    commit_properties: Optional[CommitProperties] = ...,
 ) -> None: ...
 
 
@@ -153,6 +156,7 @@ def write_deltalake(
     writer_properties: WriterProperties = ...,
     custom_metadata: Optional[Dict[str, str]] = ...,
     post_commithook_properties: Optional[PostCommitHookProperties] = ...,
+    commit_properties: Optional[CommitProperties] = ...,
 ) -> None: ...
 
 
@@ -184,6 +188,7 @@ def write_deltalake(
     writer_properties: WriterProperties = ...,
     custom_metadata: Optional[Dict[str, str]] = ...,
     post_commithook_properties: Optional[PostCommitHookProperties] = ...,
+    commit_properties: Optional[CommitProperties] = ...,
 ) -> None: ...
 
 
@@ -221,6 +226,7 @@ def write_deltalake(
     writer_properties: Optional[WriterProperties] = None,
     custom_metadata: Optional[Dict[str, str]] = None,
     post_commithook_properties: Optional[PostCommitHookProperties] = None,
+    commit_properties: Optional[CommitProperties] = None,
 ) -> None:
     """Write to a Delta Lake table
 
@@ -275,9 +281,20 @@ def write_deltalake(
         large_dtypes: Only used for pyarrow engine
         engine: writer engine to write the delta table. PyArrow engine is deprecated, and will be removed in v1.0.
         writer_properties: Pass writer properties to the Rust parquet writer.
-        custom_metadata: Custom metadata to add to the commitInfo.
+        custom_metadata: Deprecated and will be removed in future versions. Use commit_properties instead.
         post_commithook_properties: properties for the post commit hook. If None, default values are used.
+        commit_properties: properties of the transaction commit. If None, default values are used.
     """
+    if custom_metadata:
+        warnings.warn(
+            "custom_metadata is deprecated, please use commit_properties instead.",
+            category=DeprecationWarning,
+            stacklevel=2,
+        )
+        commit_properties = _commit_properties_from_custom_metadata(
+            commit_properties, custom_metadata
+        )
+
     table, table_uri = try_get_table_and_table_uri(table_or_uri, storage_options)
     if table is not None:
         storage_options = table._storage_options or {}
@@ -317,7 +334,7 @@ def write_deltalake(
             configuration=configuration,
             storage_options=storage_options,
             writer_properties=writer_properties,
-            custom_metadata=custom_metadata,
+            commit_properties=commit_properties,
             post_commithook_properties=post_commithook_properties,
         )
         if table:
@@ -541,7 +558,9 @@ def write_deltalake(
                 description,
                 configuration,
                 storage_options,
-                custom_metadata,
+                commit_properties.custom_metadata
+                if commit_properties
+                else custom_metadata,
             )
         else:
             table._table.create_write_transaction(
@@ -550,7 +569,7 @@ def write_deltalake(
                 partition_by or [],
                 schema,
                 partition_filters,
-                custom_metadata,
+                commit_properties=commit_properties,
                 post_commithook_properties=post_commithook_properties,
             )
             table.update_incremental()
