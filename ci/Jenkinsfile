@@ -64,9 +64,9 @@ pipeline {
             ]
 
             slackSend(channel: "#buoyant-notifications", blocks: blocks)
-            */
-            slackSend(channel: '#buoyant-notifications', message: "Looking good! ${env.JOB_NAME} -- ${env.BUILD_URL}")
         }
+        */
+            slackSend(channel: '#buoyant-notifications', message: "Looking good! ${env.JOB_NAME} -- ${env.BUILD_URL}")
       }
     }
   }
