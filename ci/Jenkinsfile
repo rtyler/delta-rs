@@ -145,6 +145,14 @@ pipeline {
         }
 
         stages {
+          stage('Rebase on upstream') {
+            steps {
+              sh 'git remote remove upstream || true'
+              sh 'git remote add -f upstream https://github.com/delta-io/delta-rs'
+              sh 'git rebase upstream/main'
+            }
+          }
+
           stage('Prepare') {
             steps {
               dir('python') {
