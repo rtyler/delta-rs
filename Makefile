@@ -20,7 +20,8 @@ lint: ## Run the cargo-based lint and clippy
 		--tests
 
 check: ## Run cargo checks
-	cargo check --no-default-features --features rustls
+	(cd crates/core && cargo build) && \
+		cargo check --no-default-features --features rustls
 
 
 test: ## Run various flavors of cargo test
