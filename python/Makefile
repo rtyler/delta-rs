@@ -12,7 +12,7 @@ $(VENV):
 .PHONY: setup
 setup: $(VENV) ## Setup the requirements
 	$(info --- Setup dependencies ---)
-	uv sync --extra devel --extra pandas
+	. $(VENV)/bin/activate && uv sync --extra devel --extra pandas
 
 .PHONY: setup-dat
 setup-dat: ## Download DAT test files
@@ -27,12 +27,12 @@ setup-dat: ## Download DAT test files
 .PHONY: build
 build: setup ## Build Python binding of delta-rs
 	$(info --- Build Python binding ---)
-	uvx --from 'maturin[zig]' maturin build $(MATURIN_EXTRA_ARGS)
+	. $(VENV)/bin/activate && uvx --from 'maturin[zig]' maturin build $(MATURIN_EXTRA_ARGS)
 
 .PHONY: develop
 develop: setup ## Install Python binding of delta-rs
 	$(info --- Develop with Python binding ---)
-	uvx --from 'maturin[zig]' maturin develop --extras=devel,pandas $(MATURIN_EXTRA_ARGS)
+	. $(VENV)/bin/activate && uvx --from 'maturin[zig]' maturin develop --extras=devel,pandas $(MATURIN_EXTRA_ARGS)
 
 .PHONY: install
 install: build ## Install Python binding of delta-rs
@@ -75,7 +75,7 @@ check-python: ## Run check on Python
 .PHONY: unit-test
 unit-test: ## Run unit test
 	$(info --- Run Python unit-test ---)
-	uv run pytest --doctest-modules 
+	. $(VENV)/bin/activate && uv run pytest --doctest-modules 
 
 .PHONY: test-cov
 test-cov: ## Create coverage report
