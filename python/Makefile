@@ -5,8 +5,12 @@ MATURIN_VERSION := $(shell grep 'requires =' pyproject.toml | cut -d= -f2- | tr 
 PACKAGE_VERSION := $(shell grep version Cargo.toml | head -n 1 | awk '{print $$3}' | tr -d '"' )
 DAT_VERSION := 0.0.2
 
+
+$(VENV):
+	virtualenv $(VENV) && . $(VENV)/bin/activate && pip install uv maturin[zig]
+
 .PHONY: setup
-setup: ## Setup the requirements
+setup: $(VENV) ## Setup the requirements
 	$(info --- Setup dependencies ---)
 	uv sync --extra devel --extra pandas
 
