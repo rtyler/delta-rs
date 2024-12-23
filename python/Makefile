@@ -53,8 +53,8 @@ format: ## Format the code
 	$(info --- Rust format ---)
 	cargo fmt
 	$(info --- Python format ---)
-	uv run ruff check . --fix
-	uv run ruff format .
+	. $(VENV)/bin/activate && uv run ruff check . --fix
+	. $(VENV)/bin/activate && uv run ruff format .
 
 .PHONY: check-rust
 check-rust: ## Run check on Rust
