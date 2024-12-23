@@ -157,8 +157,7 @@ pipeline {
               dir('python') {
                 echo 'Augmenting the python/Cargo.toml to get SHA1s on artifacts'
                 sh '../ci/augment-version.sh'
-                sh 'gmake setup-venv'
-                sh '. venv/bin/activate && gmake setup develop && pip install maturin[zig]'
+                sh 'gmake setup develop && pip install maturin[zig]'
               }
             }
           }
@@ -166,8 +165,7 @@ pipeline {
           stage('Build') {
             steps {
               dir('python') {
-                sh 'gmake setup-venv'
-                sh '. venv/bin/activate && gmake check-rust check-python'
+                sh 'gmake setup check-rust check-python'
               }
             }
           }
@@ -179,7 +177,7 @@ pipeline {
               sh 'rm -rf target'
 
               dir('python') {
-                sh ". venv/bin/activate && maturin build --compatibility=${COMPAT} --release --target ${TARGET} --zig --strip"
+                sh "maturin build --compatibility=${COMPAT} --release --target ${TARGET} --zig --strip"
               }
             }
             post {
