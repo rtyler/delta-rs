@@ -124,7 +124,9 @@ pipeline {
           }
           axis {
             name 'COMPAT'
-            values 'manylinux2010', 'manylinux2014'
+            // 2010 is disabled until a customer needs it, it presents substantial build overhead
+            //values 'manylinux2010', 'manylinux2014'
+            values 'manylinux2014'
           }
         }
         excludes {
