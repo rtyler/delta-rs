@@ -177,7 +177,7 @@ pipeline {
               sh 'rm -rf target'
 
               dir('python') {
-                sh "source .venv/bin/activate && maturin build --compatibility=${COMPAT} --release --target ${TARGET} --zig --strip"
+                sh "source .venv/bin/activate && pip install maturin && maturin build --compatibility=${COMPAT} --release --target ${TARGET} --zig --strip"
               }
             }
             post {
