@@ -159,7 +159,8 @@ pipeline {
               dir('python') {
                 echo 'Augmenting the python/Cargo.toml to get SHA1s on artifacts'
                 sh '../ci/augment-version.sh'
-                sh 'gmake setup develop'
+                sh 'virtualenv .venv && source .venv/bin/activate && pip install uv'
+                sh 'source .venv/bin/activate && gmake setup develop'
               }
             }
           }
@@ -167,7 +168,7 @@ pipeline {
           stage('Build') {
             steps {
               dir('python') {
-                sh 'gmake setup check-rust check-python'
+                sh 'source .venv/bin/activate && gmake check-rust check-python'
               }
             }
           }
