@@ -80,6 +80,7 @@ where
 }
 
 // Custom deserialization that parses a JSON string into MetricDetails
+#[expect(dead_code)]
 fn deserialize_vec_string<'de, D>(deserializer: D) -> Result<Vec<String>, D::Error>
 where
     D: Deserializer<'de>,
@@ -93,8 +94,7 @@ fn is_absolute_path(path: &str) -> DeltaResult<bool> {
         Ok(_) => Ok(true),
         Err(ParseError::RelativeUrlWithoutBase) => Ok(false),
         Err(_) => Err(DeltaTableError::Generic(format!(
-            "Unable to parse path: {}",
-            &path
+            "Unable to parse path: {path}"
         ))),
     }
 }

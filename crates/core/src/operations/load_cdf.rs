@@ -21,7 +21,7 @@ use datafusion::datasource::file_format::FileFormat;
 use datafusion::datasource::physical_plan::FileScanConfig;
 use datafusion::execution::SessionState;
 use datafusion::prelude::SessionContext;
-use datafusion_common::{Constraints, ScalarValue, Statistics};
+use datafusion_common::ScalarValue;
 use datafusion_physical_expr::{expressions, PhysicalExpr};
 use datafusion_physical_plan::projection::ProjectionExec;
 use datafusion_physical_plan::union::UnionExec;
@@ -104,11 +104,10 @@ impl CdfLoadBuilder {
         for v in 0..self.snapshot.version() {
             if let Ok(Some(bytes)) = self.log_store.read_commit_entry(v).await {
                 if let Ok(actions) = get_actions(v, bytes).await {
-                    if actions.iter().any(|action| match action {
-                        Action::CommitInfo(CommitInfo {
+                    if actions.iter().any(|action| {
+                        matches!(action, Action::CommitInfo(CommitInfo {
                             timestamp: Some(t), ..
-                        }) if ts.timestamp_millis() < *t => true,
-                        _ => false,
+                        }) if ts.timestamp_millis() < *t)
                     }) {
                         return Ok(v);
                     }
@@ -197,11 +196,9 @@ impl CdfLoadBuilder {
         }
 
         log::debug!(
-            "starting timestamp = {:?}, ending timestamp = {:?}",
-            &starting_timestamp,
-            &ending_timestamp
+            "starting timestamp = {starting_timestamp:?}, ending timestamp = {ending_timestamp:?}"
         );
-        log::debug!("starting version = {}, ending version = {:?}", start, end);
+        log::debug!("starting version = {start}, ending version = {end:?}");
 
         for version in start..=end {
             let snapshot_bytes = self
@@ -228,7 +225,7 @@ impl CdfLoadBuilder {
                     if starting_timestamp.timestamp_millis() > *t
                         || *t > ending_timestamp.timestamp_millis()
                     {
-                        log::debug!("Version: {} skipped, due to commit timestamp", version);
+                        log::debug!("Version: {version} skipped, due to commit timestamp");
                         continue;
                     }
                 }
@@ -238,7 +235,7 @@ impl CdfLoadBuilder {
                 match action {
                     Action::Cdc(f) => cdc_actions.push(f.clone()),
                     Action::Metadata(md) => {
-                        log::info!("Metadata: {:?}", &md);
+                        log::info!("Metadata: {md:?}");
                         if let Some(Some(key)) = &md.configuration.get("delta.enableChangeDataFeed")
                         {
                             let key = key.to_lowercase();
@@ -264,9 +261,8 @@ impl CdfLoadBuilder {
 
             if !cdc_actions.is_empty() {
                 log::debug!(
-                    "Located {} cdf actions for version: {}",
+                    "Located {} cdf actions for version: {version}",
                     cdc_actions.len(),
-                    version
                 );
                 change_files.push(CdcDataSpec::new(version, ts, cdc_actions))
             } else {
@@ -288,18 +284,16 @@ impl CdfLoadBuilder {
 
                 if !add_actions.is_empty() {
                     log::debug!(
-                        "Located {} cdf actions for version: {}",
+                        "Located {} cdf actions for version: {version}",
                         add_actions.len(),
-                        version
                     );
                     add_files.push(CdcDataSpec::new(version, ts, add_actions));
                 }
 
                 if !remove_actions.is_empty() {
                     log::debug!(
-                        "Located {} cdf actions for version: {}",
+                        "Located {} cdf actions for version: {version}",
                         remove_actions.len(),
-                        version
                     );
                     remove_files.push(CdcDataSpec::new(version, ts, remove_actions));
                 }
@@ -378,17 +372,9 @@ impl CdfLoadBuilder {
         let cdc_scan = ParquetFormat::new()
             .create_physical_plan(
                 session_sate,
-                FileScanConfig {
-                    object_store_url: self.log_store.object_store_url(),
-                    file_schema: cdc_file_schema.clone(),
-                    file_groups: cdc_file_groups.into_values().collect(),
-                    constraints: Constraints::default(),
-                    statistics: Statistics::new_unknown(&cdc_file_schema),
-                    projection: None,
-                    limit: None,
-                    table_partition_cols: cdc_partition_cols,
-                    output_ordering: vec![],
-                },
+                FileScanConfig::new(self.log_store.object_store_url(), cdc_file_schema)
+                    .with_file_groups(cdc_file_groups.into_values().collect())
+                    .with_table_partition_cols(cdc_partition_cols),
                 filters,
             )
             .await?;
@@ -396,17 +382,12 @@ impl CdfLoadBuilder {
         let add_scan = ParquetFormat::new()
             .create_physical_plan(
                 session_sate,
-                FileScanConfig {
-                    object_store_url: self.log_store.object_store_url(),
-                    file_schema: add_remove_file_schema.clone(),
-                    file_groups: add_file_groups.into_values().collect(),
-                    constraints: Constraints::default(),
-                    statistics: Statistics::new_unknown(&add_remove_file_schema.clone()),
-                    projection: None,
-                    limit: None,
-                    table_partition_cols: add_remove_partition_cols.clone(),
-                    output_ordering: vec![],
-                },
+                FileScanConfig::new(
+                    self.log_store.object_store_url(),
+                    add_remove_file_schema.clone(),
+                )
+                .with_file_groups(add_file_groups.into_values().collect())
+                .with_table_partition_cols(add_remove_partition_cols.clone()),
                 filters,
             )
             .await?;
@@ -414,17 +395,9 @@ impl CdfLoadBuilder {
         let remove_scan = ParquetFormat::new()
             .create_physical_plan(
                 session_sate,
-                FileScanConfig {
-                    object_store_url: self.log_store.object_store_url(),
-                    file_schema: add_remove_file_schema.clone(),
-                    file_groups: remove_file_groups.into_values().collect(),
-                    constraints: Constraints::default(),
-                    statistics: Statistics::new_unknown(&add_remove_file_schema),
-                    projection: None,
-                    limit: None,
-                    table_partition_cols: add_remove_partition_cols,
-                    output_ordering: vec![],
-                },
+                FileScanConfig::new(self.log_store.object_store_url(), add_remove_file_schema)
+                    .with_file_groups(remove_file_groups.into_values().collect())
+                    .with_table_partition_cols(add_remove_partition_cols),
                 filters,
             )
             .await?;
@@ -435,7 +408,7 @@ impl CdfLoadBuilder {
             Arc::new(UnionExec::new(vec![cdc_scan, add_scan, remove_scan]));
 
         // We project the union in the order of the input_schema + cdc cols at the end
-        // This is to ensure the DeltaCdfTableProvider uses the correct schema consturction.
+        // This is to ensure the DeltaCdfTableProvider uses the correct schema construction.
         let mut fields = schema.fields().to_vec();
         for f in ADD_PARTITION_SCHEMA.clone() {
             fields.push(f.into());
@@ -487,7 +460,6 @@ pub(crate) mod tests {
     use arrow_array::{Int32Array, RecordBatch, StringArray};
     use arrow_schema::Schema;
     use chrono::NaiveDateTime;
-    use datafusion::physical_plan::ExecutionPlan;
     use datafusion::prelude::SessionContext;
     use datafusion_common::assert_batches_sorted_eq;
     use itertools::Itertools;
