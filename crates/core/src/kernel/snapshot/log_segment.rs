@@ -188,10 +188,28 @@ impl LogSegment {
         segment.version = segment
             .file_version()
             .unwrap_or(end_version.unwrap_or(start_version));
+
+        segment.validate()?;
+
         Ok(segment)
     }
 
     pub fn validate(&self) -> DeltaResult<()> {
+        let is_contiguous = self
+            .commit_files
+            .iter()
+            .collect_vec()
+            .windows(2)
+            .all(|cfs| {
+                cfs[0].location.commit_version().unwrap() - 1
+                    == cfs[1].location.commit_version().unwrap()
+            });
+        if !is_contiguous {
+            return Err(DeltaTableError::Generic(
+                "non-contiguous log segment".into(),
+            ));
+        }
+
         let checkpoint_version = self
             .checkpoint_files
             .iter()
@@ -559,7 +577,7 @@ pub(super) async fn list_log_files(
 
 #[cfg(test)]
 pub(super) mod tests {
-    use delta_kernel::table_features::{ReaderFeatures, WriterFeatures};
+    use delta_kernel::table_features::{ReaderFeature, WriterFeature};
     use deltalake_test::utils::*;
     use maplit::hashset;
     use tokio::task::JoinHandle;
@@ -665,8 +683,8 @@ pub(super) mod tests {
         let expected = Protocol {
             min_reader_version: 3,
             min_writer_version: 7,
-            reader_features: Some(hashset! {ReaderFeatures::DeletionVectors}),
-            writer_features: Some(hashset! {WriterFeatures::DeletionVectors}),
+            reader_features: Some(hashset! {ReaderFeature::DeletionVectors}),
+            writer_features: Some(hashset! {WriterFeature::DeletionVectors}),
         };
         assert_eq!(protocol, expected);
 
