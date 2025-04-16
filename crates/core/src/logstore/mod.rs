@@ -78,7 +78,7 @@ pub use self::factories::{
     logstore_factories, object_store_factories, store_for, LogStoreFactory,
     LogStoreFactoryRegistry, ObjectStoreFactory, ObjectStoreFactoryRegistry,
 };
-pub use self::storage::utils::{commit_uri_from_version, str_is_truthy};
+pub use self::storage::utils::commit_uri_from_version;
 pub use self::storage::{
     DefaultObjectStoreRegistry, DeltaIOStorageBackend, IORuntime, ObjectStoreRef,
     ObjectStoreRegistry, ObjectStoreRetryExt,
@@ -86,7 +86,7 @@ pub use self::storage::{
 /// Convenience re-export of the object store crate
 pub use ::object_store;
 
-mod config;
+pub mod config;
 pub(crate) mod default_logstore;
 pub(crate) mod factories;
 pub(crate) mod storage;
