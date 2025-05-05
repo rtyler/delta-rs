@@ -47,3 +47,19 @@ pub fn register_handlers(_additional_prefixes: Option<Url>) {
         logstore_factories().insert(url.clone(), factory.clone());
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_parse_url_opts() -> DeltaResult<()> {
+        let factory = HdfsFactory::default();
+        let _ = factory.parse_url_opts(
+            &Url::parse("hdfs://localhost:9000").expect("Failed to parse hdfs://"),
+            &HashMap::default(),
+            &RetryConfig::default(),
+        )?;
+        Ok(())
+    }
+}

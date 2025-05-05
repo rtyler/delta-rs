@@ -4,7 +4,8 @@ use std::{
 };
 
 use dashmap::DashMap;
-use object_store::{path::Path, RetryConfig};
+use object_store::path::Path;
+use object_store::RetryConfig;
 use url::Url;
 
 use super::{default_logstore, LogStore, ObjectStoreRef, StorageConfig};
@@ -22,7 +23,7 @@ pub trait ObjectStoreFactory: Send + Sync {
     /// The path segment is returned as second element of the tuple. It must point at the path
     /// corresponding to the path segment of the URL.
     ///
-    /// The store should __NOT__ apply the decorations via the passed `StorageConfig`
+    /// The store should __NOT__ apply the decorations via the passed `options`
     fn parse_url_opts(
         &self,
         url: &Url,
@@ -41,16 +42,21 @@ impl ObjectStoreFactory for DefaultObjectStoreFactory {
         options: &HashMap<String, String>,
         _retry: &RetryConfig,
     ) -> DeltaResult<(ObjectStoreRef, Path)> {
-        match url.scheme() {
-            "memory" | "file" => {
-                let (store, path) = object_store::parse_url_opts(url, options)?;
-                tracing::debug!(
-                    "building store with:\n\tParsed URL: {url}\n\tPath in store: {path}"
-                );
-                Ok((Arc::new(store), path))
-            }
-            _ => Err(DeltaTableError::InvalidTableLocation(url.clone().into())),
+        default_parse_url_opts(url, options)
+    }
+}
+
+fn default_parse_url_opts(
+    url: &Url,
+    options: &HashMap<String, String>,
+) -> DeltaResult<(ObjectStoreRef, Path)> {
+    match url.scheme() {
+        "memory" | "file" => {
+            let (store, path) = object_store::parse_url_opts(url, options)?;
+            tracing::debug!("building store with:\n\tParsed URL: {url}\n\tPath in store: {path}");
+            Ok((Arc::new(store), path))
         }
+        _ => Err(DeltaTableError::InvalidTableLocation(url.clone().into())),
     }
 }
 

@@ -8,7 +8,6 @@
 //! defines how to update internal fields based on key-value pairs.
 use std::collections::HashMap;
 
-#[cfg(feature = "cloud")]
 use ::object_store::RetryConfig;
 use object_store::{path::Path, prefix::PrefixStore, ObjectStore, ObjectStoreScheme};
 use tokio::runtime::Handle;
@@ -177,7 +176,6 @@ where
 
         let remainder = result.unparsed;
 
-        #[cfg(feature = "cloud")]
         let remainder = {
             let result = ParseResult::<RetryConfig>::from_iter(remainder);
             config.retry = result.config;
@@ -228,7 +226,6 @@ impl StorageConfig {
         props.limit = (!result.is_default).then_some(result.config);
         let remainder = result.unparsed;
 
-        #[cfg(feature = "cloud")]
         let remainder = {
             let (retry, remainder): (RetryConfig, _) = try_parse_impl(remainder)?;
             props.retry = retry;
@@ -298,7 +295,7 @@ pub fn str_is_truthy(val: &str) -> bool {
         | val.eq_ignore_ascii_case("y")
 }
 
-#[cfg(all(test, feature = "cloud"))]
+#[cfg(test)]
 mod tests {
     use maplit::hashmap;
     use object_store::RetryConfig;

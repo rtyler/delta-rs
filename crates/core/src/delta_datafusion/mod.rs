@@ -37,10 +37,12 @@ use arrow_schema::{
 use arrow_select::concat::concat_batches;
 use async_trait::async_trait;
 use chrono::{DateTime, TimeZone, Utc};
+use datafusion::catalog::memory::DataSourceExec;
 use datafusion::catalog::{Session, TableProviderFactory};
 use datafusion::config::TableParquetOptions;
 use datafusion::datasource::physical_plan::{
-    wrap_partition_type_in_dict, wrap_partition_value_in_dict, FileScanConfig, ParquetSource,
+    wrap_partition_type_in_dict, wrap_partition_value_in_dict, FileGroup, FileScanConfigBuilder,
+    ParquetSource,
 };
 use datafusion::datasource::{listing::PartitionedFile, MemTable, TableProvider, TableType};
 use datafusion::execution::context::{SessionConfig, SessionContext, SessionState, TaskContext};
@@ -671,7 +673,7 @@ impl<'a> DeltaScanBuilder<'a> {
             }
         };
 
-        let file_scan_config = FileScanConfig::new(
+        let file_scan_config = FileScanConfigBuilder::new(
             self.log_store.object_store_url(),
             file_schema,
             Arc::new(file_source),
@@ -682,15 +684,16 @@ impl<'a> DeltaScanBuilder<'a> {
             //
             // See https://github.com/apache/datafusion/issues/11322
             if file_groups.is_empty() {
-                vec![vec![]]
+                vec![FileGroup::from(vec![])]
             } else {
-                file_groups.into_values().collect()
+                file_groups.into_values().map(FileGroup::from).collect()
             },
         )
         .with_statistics(stats)
         .with_projection(self.projection.cloned())
         .with_limit(self.limit)
-        .with_table_partition_cols(table_partition_cols);
+        .with_table_partition_cols(table_partition_cols)
+        .build();
 
         let metrics = ExecutionPlanMetricsSet::new();
         MetricBuilder::new(&metrics)
@@ -702,7 +705,7 @@ impl<'a> DeltaScanBuilder<'a> {
 
         Ok(DeltaScan {
             table_uri: ensure_table_uri(self.log_store.root_uri())?.as_str().into(),
-            parquet_scan: file_scan_config.build(),
+            parquet_scan: DataSourceExec::from_data_source(file_scan_config),
             config,
             logical_schema,
             metrics,
@@ -1415,7 +1418,7 @@ impl DeltaDataChecker {
             return Ok(());
         }
         let table = MemTable::try_new(record_batch.schema(), vec![vec![record_batch.clone()]])?;
-
+        let schema = table.schema();
         // Use a random table name to avoid clashes when running multiple parallel tasks, e.g. when using a partitioned table
         let table_name: String = uuid::Uuid::new_v4().to_string();
         self.ctx.register_table(&table_name, Arc::new(table))?;
@@ -1423,7 +1426,8 @@ impl DeltaDataChecker {
         let mut violations: Vec<String> = Vec::new();
 
         for check in checks {
-            if check.get_name().contains('.') {
+            let check_name = check.get_name();
+            if check_name.contains('.') {
                 return Err(DeltaTableError::Generic(
                     "Support for nested columns is not supported.".to_string(),
                 ));
@@ -1432,12 +1436,22 @@ impl DeltaDataChecker {
             let field_to_select = if check.as_any().is::<Constraint>() {
                 "*"
             } else {
-                check.get_name()
+                check_name
             };
+
+            // Loop through schema to find the matching field. If the field has a whitespace, we
+            // need to backtick it, since the expression is an unquoted string
+            let mut expression = check.get_expression().to_string();
+            for field in schema.fields() {
+                if expression.contains(field.name()) {
+                    expression =
+                        expression.replace(field.name(), format!("`{}` ", field.name()).as_str());
+                    break;
+                }
+            }
             let sql = format!(
                 "SELECT {} FROM `{table_name}` WHERE NOT ({}) LIMIT 1",
-                field_to_select,
-                check.get_expression()
+                field_to_select, expression
             );
 
             let dfs: Vec<RecordBatch> = self.ctx.sql(&sql).await?.collect().await?;
@@ -1974,6 +1988,7 @@ mod tests {
     use bytes::Bytes;
     use chrono::{TimeZone, Utc};
     use datafusion::assert_batches_sorted_eq;
+    use datafusion::datasource::physical_plan::FileScanConfig;
     use datafusion::datasource::source::DataSourceExec;
     use datafusion::physical_plan::empty::EmptyExec;
     use datafusion::physical_plan::{visit_execution_plan, ExecutionPlanVisitor, PhysicalExpr};
@@ -2230,6 +2245,58 @@ mod tests {
             .check_batch(&batch)
             .await;
         assert!(result.is_err());
+    }
+
+    /// Ensure that constraints when there are spaces in the field name still work
+    ///
+    /// See <https://github.com/delta-io/delta-rs/pull/3374>
+    #[tokio::test]
+    async fn test_constraints_with_spacey_fields() -> DeltaResult<()> {
+        let schema = Arc::new(Schema::new(vec![
+            Field::new("a", ArrowDataType::Utf8, false),
+            Field::new("b bop", ArrowDataType::Int32, false),
+        ]));
+        let batch = RecordBatch::try_new(
+            Arc::clone(&schema),
+            vec![
+                Arc::new(arrow::array::StringArray::from(vec![
+                    "a", "b bop", "c", "d",
+                ])),
+                Arc::new(arrow::array::Int32Array::from(vec![1, 10, 10, 100])),
+            ],
+        )?;
+
+        // Valid invariants return Ok(())
+        let constraints = vec![
+            Constraint::new("custom a", "a is not null"),
+            Constraint::new("custom_b", "b bop < 1000"),
+        ];
+        assert!(DeltaDataChecker::new_with_constraints(constraints)
+            .check_batch(&batch)
+            .await
+            .is_ok());
+
+        // Violated invariants returns an error with list of violations
+        let constraints = vec![
+            Constraint::new("custom_a", "a is null"),
+            Constraint::new("custom_B", "b bop < 100"),
+        ];
+        let result = DeltaDataChecker::new_with_constraints(constraints)
+            .check_batch(&batch)
+            .await;
+        assert!(result.is_err());
+        assert!(matches!(result, Err(DeltaTableError::InvalidData { .. })));
+        if let Err(DeltaTableError::InvalidData { violations }) = result {
+            assert_eq!(violations.len(), 2);
+        }
+
+        // Irrelevant constraints return a different error
+        let constraints = vec![Constraint::new("custom_c", "c > 2000")];
+        let result = DeltaDataChecker::new_with_constraints(constraints)
+            .check_batch(&batch)
+            .await;
+        assert!(result.is_err());
+        Ok(())
     }
 
     #[test]
@@ -2731,10 +2798,6 @@ mod tests {
         visit_execution_plan(&scan, &mut visitor).unwrap();
 
         assert_eq!(visitor.predicate.unwrap().to_string(), "a@0 = s");
-        assert_eq!(
-            visitor.pruning_predicate.unwrap().orig_expr().to_string(),
-            "a@0 = s"
-        );
     }
 
     #[tokio::test]
@@ -2766,7 +2829,6 @@ mod tests {
         visit_execution_plan(&scan, &mut visitor).unwrap();
 
         assert!(visitor.predicate.is_none());
-        assert!(visitor.pruning_predicate.is_none());
     }
 
     #[tokio::test]
@@ -2801,7 +2863,6 @@ mod tests {
     #[derive(Default)]
     struct ParquetVisitor {
         predicate: Option<Arc<dyn PhysicalExpr>>,
-        pruning_predicate: Option<Arc<PruningPredicate>>,
         options: Option<TableParquetOptions>,
     }
 
@@ -2828,7 +2889,6 @@ mod tests {
             {
                 self.options = Some(parquet_source.table_parquet_options().clone());
                 self.predicate = parquet_source.predicate().cloned();
-                self.pruning_predicate = parquet_source.pruning_predicate().cloned();
             }
 
             Ok(true)
@@ -2974,8 +3034,8 @@ mod tests {
 
     #[derive(Debug, PartialEq)]
     enum ObjectStoreOperation {
-        GetRanges(LocationType, Vec<Range<usize>>),
-        GetRange(LocationType, Range<usize>),
+        GetRanges(LocationType, Vec<Range<u64>>),
+        GetRange(LocationType, Range<u64>),
         GetOpts(LocationType),
         Get(LocationType),
     }
@@ -3054,7 +3114,7 @@ mod tests {
         async fn get_range(
             &self,
             location: &Path,
-            range: Range<usize>,
+            range: Range<u64>,
         ) -> object_store::Result<Bytes> {
             self.operations
                 .send(ObjectStoreOperation::GetRange(
@@ -3068,7 +3128,7 @@ mod tests {
         async fn get_ranges(
             &self,
             location: &Path,
-            ranges: &[Range<usize>],
+            ranges: &[Range<u64>],
         ) -> object_store::Result<Vec<Bytes>> {
             self.operations
                 .send(ObjectStoreOperation::GetRanges(
@@ -3094,7 +3154,10 @@ mod tests {
             self.inner.delete_stream(locations)
         }
 
-        fn list(&self, prefix: Option<&Path>) -> BoxStream<'_, object_store::Result<ObjectMeta>> {
+        fn list(
+            &self,
+            prefix: Option<&Path>,
+        ) -> BoxStream<'static, object_store::Result<ObjectMeta>> {
             self.inner.list(prefix)
         }
 
@@ -3102,7 +3165,7 @@ mod tests {
             &self,
             prefix: Option<&Path>,
             offset: &Path,
-        ) -> BoxStream<'_, object_store::Result<ObjectMeta>> {
+        ) -> BoxStream<'static, object_store::Result<ObjectMeta>> {
             self.inner.list_with_offset(prefix, offset)
         }
 
