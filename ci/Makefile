@@ -11,24 +11,28 @@ export PATH :=$(HOME)/.cargo/bin:$(PATH)
 .PHONY: clean lint check test
 
 clean: ## Clean up 
-	cargo clean
+	cd .. && \
+	cargo clean && \
 	rm -f Cargo.lock
 
 lint: ## Run the cargo-based lint and clippy
+	cd .. && \
 	cargo clippy \
 		--features azure,datafusion,s3,gcs,glue \
 		--tests
 
 check: ## Run cargo checks
-	(cd crates/core && cargo build) && \
+	cd .. && (cd crates/core && cargo build) && \
 		cargo check --no-default-features --features rustls
 
 
 test: ## Run various flavors of cargo test
-	cargo test
+	cd .. && \
+	cargo test && \
 	cargo test --features datafusion,azure,s3
 
 
 doc: ## Generate documentation
+	cd .. && \
 	cargo doc \
 		--features azure,datafusion,s3,gcs,glue

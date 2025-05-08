@@ -82,7 +82,7 @@ pipeline {
           }
 
           steps {
-            sh 'gmake clean lint'
+            sh 'gmake -C ci clean lint'
           }
         }
 
@@ -97,7 +97,7 @@ pipeline {
           }
 
           steps {
-            sh 'gmake clean check test'
+            sh 'gmake -C ci clean check test'
           }
         }
 
@@ -107,7 +107,7 @@ pipeline {
           }
 
           steps {
-            sh 'gmake clean doc'
+            sh 'gmake -C ci clean doc'
           }
         }
       }
