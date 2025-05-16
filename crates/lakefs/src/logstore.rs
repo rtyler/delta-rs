@@ -78,7 +78,11 @@ impl LakeFSLogStore {
 
     /// Build a new object store for an URL using the existing storage options. After
     /// branch creation a new object store needs to be created for the branch uri
-    fn build_new_store(&self, url: &Url) -> DeltaResult<ObjectStoreRef> {
+    fn build_new_store(
+        &self,
+        url: &Url,
+        io_runtime: Option<IORuntime>,
+    ) -> DeltaResult<ObjectStoreRef> {
         // turn location into scheme
         let scheme = Url::parse(&format!("{}://", url.scheme()))
             .map_err(|_| DeltaTableError::InvalidTableLocation(url.clone().into()))?;
@@ -89,6 +93,7 @@ impl LakeFSLogStore {
                 url,
                 &self.config().options.raw,
                 &self.config().options.retry,
+                io_runtime.map(|rt| rt.get_handle()),
             )?;
             return Ok(store);
         }
@@ -121,9 +126,8 @@ impl LakeFSLogStore {
 
         // Build new object store store using the new lakefs url
         let txn_store = Arc::new(self.config.decorate_store(
-            self.build_new_store(&lakefs_url)?,
+            self.build_new_store(&lakefs_url, self.config().options.runtime.clone())?,
             Some(&lakefs_url),
-            None,
         )?);
 
         // Register transaction branch as ObjectStore in log_store storages
@@ -141,44 +145,62 @@ impl LakeFSLogStore {
         let (repo, transaction_branch, table) = self.client.decompose_url(transaction_url);
         self.client
             .commit(
-                repo,
-                transaction_branch,
+                repo.clone(),
+                transaction_branch.clone(),
                 format!("Delta file operations {{ table: {table}}}"),
                 true, // Needs to be true, it could be a file operation but no logs were deleted.
             )
             .await?;
 
-        // Try LakeFS Branch merge of transaction branch in source branch
+        // Get target branch information
         let (repo, target_branch, table) =
             self.client.decompose_url(self.config.location.to_string());
-        match self
+
+        // Check if there are any changes before attempting to merge
+        let has_changes = self
             .client
-            .merge(
-                repo,
-                target_branch,
-                self.client.get_transaction(operation_id)?,
-                0,
-                format!("Finished delta file operations {{ table: {table}}}"),
-                true, // Needs to be true, it could be a file operation but no logs were deleted.
-            )
+            .has_changes(&repo, &target_branch, &transaction_branch)
             .await
-        {
-            Ok(_) => {
-                let (repo, _, _) = self.client.decompose_url(self.config.location.to_string());
-                self.client
-                    .delete_branch(repo, self.client.get_transaction(operation_id)?)
-                    .await?;
-                Ok(())
-            }
-            // TODO: propagate better LakeFS errors.
-            Err(TransactionError::VersionAlreadyExists(_)) => {
-                Err(TransactionError::LogStoreError {
-                    msg: "Merge Failed".to_string(),
-                    source: Box::new(DeltaTableError::generic("Merge Failed")),
-                })
-            }
-            Err(err) => Err(err),
-        }?;
+            .map_err(|e| DeltaTableError::generic(format!("Failed to check for changes: {}", e)))?;
+
+        // Only perform merge if there are changes
+        if has_changes {
+            debug!("Changes detected, proceeding with merge");
+            match self
+                .client
+                .merge(
+                    repo,
+                    target_branch,
+                    self.client.get_transaction(operation_id)?,
+                    0,
+                    format!("Finished delta file operations {{ table: {table}}}"),
+                    true, // Needs to be true, it could be a file operation but no logs were deleted.
+                )
+                .await
+            {
+                Ok(_) => {
+                    // Merge successful
+                }
+                // TODO: propagate better LakeFS errors.
+                Err(TransactionError::VersionAlreadyExists(_)) => {
+                    return Err(DeltaTableError::Transaction {
+                        source: TransactionError::LogStoreError {
+                            msg: "Merge Failed".to_string(),
+                            source: Box::new(DeltaTableError::generic("Merge Failed")),
+                        },
+                    });
+                }
+                Err(err) => return Err(DeltaTableError::Transaction { source: err }),
+            };
+        } else {
+            debug!("No changes detected, skipping merge");
+        }
+
+        // Always delete the transaction branch when done
+        let (repo, _, _) = self.client.decompose_url(self.config.location.to_string());
+        self.client
+            .delete_branch(repo, self.client.get_transaction(operation_id)?)
+            .await?;
 
         self.client.clear_transaction(operation_id);
         Ok(())
