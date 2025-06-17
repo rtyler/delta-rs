@@ -2,11 +2,11 @@
 
 use std::sync::Arc;
 
+use datafusion::common::ToDFSchema;
 use datafusion::execution::context::SessionState;
 use datafusion::execution::{SendableRecordBatchStream, TaskContext};
+use datafusion::physical_plan::ExecutionPlan;
 use datafusion::prelude::SessionContext;
-use datafusion_common::ToDFSchema;
-use datafusion_physical_plan::ExecutionPlan;
 use delta_kernel::table_features::WriterFeature;
 use futures::future::BoxFuture;
 use futures::StreamExt;
@@ -241,7 +241,7 @@ mod tests {
 
     use arrow_array::{Array, Int32Array, RecordBatch, StringArray};
     use arrow_schema::{DataType as ArrowDataType, Field, Schema as ArrowSchema};
-    use datafusion_expr::{col, lit};
+    use datafusion::logical_expr::{col, lit};
 
     use crate::writer::test_utils::{create_bare_table, get_arrow_schema, get_record_batch};
     use crate::{DeltaOps, DeltaResult, DeltaTable};
@@ -326,7 +326,7 @@ mod tests {
             .with_constraint("id", "value <    1000")
             .await?;
         let version = table.version();
-        assert_eq!(version, 1);
+        assert_eq!(version, Some(1));
 
         let expected_expr = "value < 1000";
         assert_eq!(get_constraint_op_params(&mut table).await, expected_expr);
@@ -351,7 +351,7 @@ mod tests {
             .with_constraint("valid_values", col("value").lt(lit(1000)))
             .await?;
         let version = table.version();
-        assert_eq!(version, 1);
+        assert_eq!(version, Some(1));
 
         let expected_expr = "value < 1000";
         assert_eq!(get_constraint_op_params(&mut table).await, expected_expr);
@@ -392,9 +392,9 @@ mod tests {
             .with_constraint("valid_values", "vAlue < 1000") // spellchecker:disable-line
             .await?;
         let version = table.version();
-        assert_eq!(version, 1);
+        assert_eq!(version, Some(1));
 
-        let expected_expr = "vAlue < 1000"; // spellchecker:disable-line
+        let expected_expr = "\"vAlue\" < 1000"; // spellchecker:disable-line
         assert_eq!(get_constraint_op_params(&mut table).await, expected_expr);
         assert_eq!(
             get_constraint(&table, "delta.constraints.valid_values"),

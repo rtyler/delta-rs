@@ -16,7 +16,7 @@ use add_feature::AddTableFeatureBuilder;
 #[cfg(feature = "datafusion")]
 use arrow_array::RecordBatch;
 #[cfg(feature = "datafusion")]
-pub use datafusion_physical_plan::common::collect as collect_sendable_stream;
+pub use datafusion::physical_plan::common::collect as collect_sendable_stream;
 
 use self::add_column::AddColumnBuilder;
 use self::create::CreateBuilder;
@@ -187,7 +187,7 @@ impl DeltaOps {
     /// async {
     ///     let ops = DeltaOps::try_from_uri("memory:///").await.unwrap();
     ///     let table = ops.create().with_table_name("my_table").await.unwrap();
-    ///     assert_eq!(table.version(), 0);
+    ///     assert_eq!(table.version(), Some(0));
     /// };
     /// ```
     #[must_use]
@@ -375,9 +375,9 @@ pub(crate) fn get_target_file_size(
 
 #[cfg(feature = "datafusion")]
 mod datafusion_utils {
+    use datafusion::common::DFSchema;
     use datafusion::execution::context::SessionState;
-    use datafusion_common::DFSchema;
-    use datafusion_expr::Expr;
+    use datafusion::logical_expr::Expr;
 
     use crate::{delta_datafusion::expr::parse_predicate_expression, DeltaResult};
 
