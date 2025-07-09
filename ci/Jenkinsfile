@@ -16,6 +16,7 @@ pipeline {
   environment {
     CARGO_INCREMENTAL = '0'
     RUSTFLAGS = '-C debuginfo=none'
+    RUSTUP_TOOLCHAIN = "1.85"
   }
 
   post {
