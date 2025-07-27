@@ -26,8 +26,10 @@ dat/v$(DAT_VERSION): dat  ## Download DAT test files into ./dat
 	curl -L --silent --output dat/deltalake-dat-v$(DAT_VERSION).tar.gz \
 		https://github.com/delta-incubator/dat/releases/download/v$(DAT_VERSION)/deltalake-dat-v$(DAT_VERSION).tar.gz
 	tar --no-same-permissions -xzf dat/deltalake-dat-v$(DAT_VERSION).tar.gz
-	mv out dat/v$(DAT_VERSION)
-	rm dat/deltalake-dat-v$(DAT_VERSION).tar.gz
+	if [ ! -d "$@" ]; then \
+		mv out dat/v$(DAT_VERSION); \
+	fi;
+	rm -f dat/deltalake-dat-v$(DAT_VERSION).tar.gz
 
 
 ####################
