@@ -82,7 +82,7 @@ pipeline {
           }
 
           steps {
-            sh 'gmake -C ci clean lint'
+            sh 'gmake -C ci lint'
           }
         }
 
@@ -97,17 +97,7 @@ pipeline {
           }
 
           steps {
-            sh 'gmake -C ci clean check test'
-          }
-        }
-
-        stage('Docs') {
-          agent {
-            label "freebsd && rust"
-          }
-
-          steps {
-            sh 'gmake -C ci clean doc'
+            sh 'gmake -C ci check test'
           }
         }
       }
