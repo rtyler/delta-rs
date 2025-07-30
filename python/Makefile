@@ -64,7 +64,7 @@ check-python: ## Run check on Python
 .PHONY: unit-test
 unit-test: ## Run unit test
 	$(info --- Run Python unit-test ---)
-	. $(VENV)/bin/activate && uv run --no-sync pytest --doctest-modules 
+	. $(VENV)/bin/activate && uv run --no-sync pytest -q -n auto --doctest-modules 
 
 .PHONY: test-cov
 test-cov: ## Create coverage report
