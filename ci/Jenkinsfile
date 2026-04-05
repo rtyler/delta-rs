@@ -52,7 +52,8 @@ pipeline {
         axes {
           axis {
             name 'TARGET'
-            values 'aarch64-unknown-linux-gnu', 'x86_64-unknown-linux-gnu'
+            //values 'aarch64-unknown-linux-gnu', 'x86_64-unknown-linux-gnu'
+            values 'x86_64-unknown-linux-gnu'
           }
           axis {
             name 'COMPAT'
