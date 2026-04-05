@@ -13,61 +13,6 @@ pipeline {
     timestamps()
   }
 
-/*
-  post {
-    always {
-      node('freebsd') {
-        ircNotify targets: '#buoyantdata'
-      }
-    }
-
-    failure {
-      node('freebsd') {
-        slackSend(channel: '#buoyant-notifications', message: "Failed to build! ${env.JOB_NAME} -- ${env.BUILD_URL}")
-      }
-    }
-    success {
-      node('freebsd') {
-        /*
-        script {
-            [
-              'aarch64-unknown-linux-gnu-manylinux2014',
-              'x86_64-unknown-linux-gnu-manylinux2010',
-              'x86_64-unknown-linux-gnu-manylinux2014',
-            ].each { unstash name: "wheels-${it}" }
-            def files = sh(script: '(cd target/wheels && ls *.whl)', returnStdout: true)
-            blocks = [
-              [
-                "type": "section",
-                "text": [
-                  "type": "mrkdwn",
-                  "text": ":snake: Here are some fresh Python wheels for anybody who wants to test the latest and _greatest_!"
-                ]
-              ],
-                [
-                "type": "divider"
-              ],
-              [
-                "type": "section",
-                "text": [
-                  "type": "mrkdwn",
-                  "text": files.split('\n').collect { "* <https://dist.buoyantdata.com/artifacts/delta-rs/main/${env.BUILD_NUMBER}/${it}|${it}>" }.join('\n')
-                ]
-              ],
-                [
-                "type": "divider"
-              ],
-            ]
-
-            slackSend(channel: "#buoyant-notifications", blocks: blocks)
-        }
-        */
-            slackSend(channel: '#buoyant-notifications', message: "Looking good! ${env.JOB_NAME} -- ${env.BUILD_URL}")
-      }
-    }
-  }
-  */
-
   stages {
     stage('Rust') {
       failFast true
