@@ -43,16 +43,22 @@ pub fn new_metadata(
 /// while the update / mutation APIs are being implemented. It allows us to implement
 /// additional APIs on the Metadata action and hide specifics of how we do the updates.
 pub trait MetadataExt {
+    /// Return a copy of the metadata with its unique table identifier replaced.
     fn with_table_id(self, table_id: String) -> DeltaResult<Metadata>;
 
+    /// Return a copy of the metadata with the user-facing table name set.
     fn with_name(self, name: String) -> DeltaResult<Metadata>;
 
+    /// Return a copy of the metadata with the table description set.
     fn with_description(self, description: String) -> DeltaResult<Metadata>;
 
+    /// Return a copy of the metadata whose schema string is replaced with `schema`.
     fn with_schema(self, schema: &StructType) -> DeltaResult<Metadata>;
 
+    /// Return a copy of the metadata with a single configuration key set to `value`.
     fn add_config_key(self, key: String, value: String) -> DeltaResult<Metadata>;
 
+    /// Return a copy of the metadata with the given configuration key removed.
     fn remove_config_key(self, key: &str) -> DeltaResult<Metadata>;
 }
 
@@ -171,6 +177,23 @@ pub fn contains_timestampntz<'a>(fields: impl Iterator<Item = &'a StructField>) 
 /// checks if table contains timestamp_nanos in any field including nested fields.
 pub fn contains_timestamp_nanos<'a>(fields: impl Iterator<Item = &'a StructField>) -> bool {
     contains_datatype(fields, &DataType::TIMESTAMP_NANOS)
+}
+
+/// checks if table contains variant in any field including nested fields.
+pub(crate) fn contains_variant<'a>(mut fields: impl Iterator<Item = &'a StructField>) -> bool {
+    fn _check_type(dtype: &DataType) -> bool {
+        match dtype {
+            DataType::Variant(_) => true,
+            DataType::Array(inner) => _check_type(inner.element_type()),
+            DataType::Struct(inner) => inner.fields().any(|f| _check_type(f.data_type())),
+            DataType::Map(inner) => {
+                _check_type(inner.key_type()) || _check_type(inner.value_type())
+            }
+            _ => false,
+        }
+    }
+
+    fields.any(|f| _check_type(f.data_type()))
 }
 
 /// Extension trait for delta-kernel Protocol action.
@@ -423,6 +446,7 @@ impl ProtocolInner {
         let contains_timestamp_ntz = self.contains_timestampntz(schema.fields());
         #[cfg(feature = "nanosecond-timestamps")]
         let contains_timestamp_nanos = self.contains_timestamp_nanos(schema.fields());
+        let contains_variant = self.contains_variant(schema.fields());
 
         if contains_timestamp_ntz {
             self = self.enable_timestamp_ntz()
@@ -434,6 +458,9 @@ impl ProtocolInner {
             // too, since there will eventually be a
             // nanoseconds-without-timezones primitive type too.
             self = self.enable_timestamp_nanos().enable_timestamp_ntz()
+        }
+        if contains_variant {
+            self = self.enable_variant_type()
         }
 
         if !generated_cols.is_empty() {
@@ -582,6 +609,11 @@ impl ProtocolInner {
         contains_timestampntz(fields)
     }
 
+    /// checks if table contains variant in any field including nested fields.
+    fn contains_variant<'a>(&self, fields: impl Iterator<Item = &'a StructField>) -> bool {
+        contains_variant(fields)
+    }
+
     /// Enable timestamp_ntz in the protocol
     fn enable_timestamp_ntz(mut self) -> Self {
         self = self.append_reader_features([TableFeature::TimestampWithoutTimezone]);
@@ -600,6 +632,13 @@ impl ProtocolInner {
     fn enable_timestamp_nanos(mut self) -> Self {
         self = self.append_reader_features([TableFeature::TimestampNanos]);
         self = self.append_writer_features([TableFeature::TimestampNanos]);
+        self
+    }
+
+    /// Enable variantType in the protocol
+    fn enable_variant_type(mut self) -> Self {
+        self = self.append_reader_features([TableFeature::VariantType]);
+        self = self.append_writer_features([TableFeature::VariantType]);
         self
     }
 
@@ -658,6 +697,13 @@ pub enum TableFeatures {
     DomainMetadata,
     /// Iceberg compatibility support
     IcebergCompatV1,
+    /// Variant type support
+    VariantType,
+    /// Preview variant type support
+    VariantTypePreview,
+    /// Preview shredded variant support
+    VariantShreddingPreview,
+    /// Support for materializing partition column values into data files.
     MaterializePartitionColumns,
 }
 
@@ -681,6 +727,9 @@ impl FromStr for TableFeatures {
             "rowTracking" => Ok(TableFeatures::RowTracking),
             "domainMetadata" => Ok(TableFeatures::DomainMetadata),
             "icebergCompatV1" => Ok(TableFeatures::IcebergCompatV1),
+            "variantType" => Ok(TableFeatures::VariantType),
+            "variantType-preview" => Ok(TableFeatures::VariantTypePreview),
+            "variantShredding-preview" => Ok(TableFeatures::VariantShreddingPreview),
             "materializePartitionColumns" => Ok(TableFeatures::MaterializePartitionColumns),
             _ => Err(()),
         }
@@ -705,6 +754,9 @@ impl AsRef<str> for TableFeatures {
             TableFeatures::RowTracking => "rowTracking",
             TableFeatures::DomainMetadata => "domainMetadata",
             TableFeatures::IcebergCompatV1 => "icebergCompatV1",
+            TableFeatures::VariantType => "variantType",
+            TableFeatures::VariantTypePreview => "variantType-preview",
+            TableFeatures::VariantShreddingPreview => "variantShredding-preview",
             TableFeatures::MaterializePartitionColumns => "materializePartitionColumns",
         }
     }

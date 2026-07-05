@@ -92,12 +92,22 @@ use crate::utils::rt;
 use crate::writer::to_lazy_table;
 
 #[global_allocator]
-#[cfg(all(target_family = "unix", not(target_os = "emscripten")))]
-static ALLOC: jemallocator::Jemalloc = jemallocator::Jemalloc;
+#[cfg(all(
+    target_family = "unix",
+    not(target_os = "emscripten"),
+    not(target_os = "freebsd")
+))]
+static ALLOC: tikv_jemallocator::Jemalloc = tikv_jemallocator::Jemalloc;
 
 #[global_allocator]
 #[cfg(any(not(target_family = "unix"), target_os = "emscripten"))]
 static ALLOC: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
+// On FreeBSD, neither jemallocator nor mimalloc is set as global allocator.
+// jemallocator fails its dlsym(RTLD_NEXT, "pthread_create") init under
+// FreeBSD's threading model (see python/Cargo.toml comment). The Rust
+// system allocator is used by default; FreeBSD's libc malloc is
+// jemalloc-derived already, so there is no performance regression.
 
 #[derive(FromPyObject)]
 enum PartitionFilterValue {
@@ -126,7 +136,7 @@ struct RawDeltaTableMetaData {
 
 type StringVec = Vec<String>;
 
-const REQUIRED_DATAFUSION_PY_MAJOR: u32 = 53;
+const REQUIRED_DATAFUSION_PY_MAJOR: u32 = 54;
 static FALLBACK_TASK_CTX_PROVIDER: OnceLock<Arc<SessionContext>> = OnceLock::new();
 const MAX_OPTIMIZE_TARGET_SIZE: u64 = i64::MAX as u64;
 
@@ -1283,22 +1293,38 @@ impl RawDeltaTable {
 
     /// Run the History command on the Delta Table: Returns provenance information,
     /// including the operation, user, and so on, for each write to a table.
+    ///
+    /// Returns `(latest_version, commits)` where `latest_version` is the version of
+    /// the most recent commit in `commits`, captured atomically with the history
+    /// fetch so concurrent writes cannot shift the version numbering on the Python
+    /// side. See https://github.com/delta-io/delta-rs/issues/4488.
     #[pyo3(signature = (limit=None))]
-    pub fn history(&self, limit: Option<usize>) -> PyResult<Vec<String>> {
+    pub fn history(&self, limit: Option<usize>) -> PyResult<(Version, Vec<String>)> {
         #[allow(clippy::await_holding_lock)]
-        let history = rt().block_on(async {
+        rt().block_on(async {
             match self._table.lock() {
-                Ok(table) => table
-                    .history(limit)
-                    .await
-                    .map_err(PythonError::from)
-                    .map_err(PyErr::from),
+                Ok(table) => {
+                    let history = table
+                        .history(limit)
+                        .await
+                        .map_err(PythonError::from)
+                        .map_err(PyErr::from)?;
+                    // history() iterates the loaded snapshot, so version() is Some
+                    // here. Capturing it under the same lock guarantees it matches
+                    // the commits we just returned.
+                    let version = table.version().ok_or_else(|| {
+                        PyRuntimeError::new_err(
+                            "table snapshot is not loaded; cannot determine history version",
+                        )
+                    })?;
+                    let commits = history
+                        .map(|c| serde_json::to_string(&c).unwrap())
+                        .collect();
+                    Ok((version, commits))
+                }
                 Err(e) => Err(PyRuntimeError::new_err(e.to_string())),
             }
-        })?;
-        Ok(history
-            .map(|c| serde_json::to_string(&c).unwrap())
-            .collect())
+        })
     }
 
     /// Incrementally update the table snapshot to the latest committed version.
@@ -3136,6 +3162,13 @@ fn convert_to_deltalake(
     })
 }
 
+/// Enable or disable casting nanosecond timestamps to microseconds.
+#[cfg(feature = "nanosecond-timestamps")]
+#[pyfunction]
+fn _set_cast_nanos_timestamps_to_micros(cast: bool) {
+    deltalake::schema::cast::set_cast_nanos_timestamps_to_micros(cast);
+}
+
 #[pymodule(gil_used = true)]
 // module name need to match project name
 fn _internal(m: &Bound<'_, PyModule>) -> PyResult<()> {
@@ -3147,6 +3180,7 @@ fn _internal(m: &Bound<'_, PyModule>) -> PyResult<()> {
     deltalake_mount::register_handlers(None);
     deltalake::lakefs::register_handlers(None);
     deltalake::unity_catalog::register_handlers(None);
+    deltalake::opendal::register_handlers(None);
 
     init_client_version(format!("py-{}", env!("CARGO_PKG_VERSION")).as_str());
 
@@ -3174,6 +3208,7 @@ fn _internal(m: &Bound<'_, PyModule>) -> PyResult<()> {
     // There are issues with submodules, so we will expose them flat for now
     // See also: https://github.com/PyO3/pyo3/issues/759
     m.add_class::<schema::PrimitiveType>()?;
+    m.add_class::<schema::VariantType>()?;
     m.add_class::<schema::ArrayType>()?;
     m.add_class::<schema::MapType>()?;
     m.add_class::<schema::Field>()?;
@@ -3188,6 +3223,16 @@ fn _internal(m: &Bound<'_, PyModule>) -> PyResult<()> {
         "_NANOSECOND_TIMESTAMPS",
         cfg!(feature = "nanosecond-timestamps"),
     )?;
+    #[cfg(feature = "nanosecond-timestamps")]
+    {
+        // Default is casting happens, since nanosecond timestamps will be
+        // disabled at runtime by default as an experimental feature.
+        _set_cast_nanos_timestamps_to_micros(true);
+        m.add_function(pyo3::wrap_pyfunction!(
+            _set_cast_nanos_timestamps_to_micros,
+            m
+        )?)?;
+    }
 
     Ok(())
 }

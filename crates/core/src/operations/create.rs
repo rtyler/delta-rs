@@ -11,7 +11,7 @@ use serde_json::Value;
 use uuid::Uuid;
 
 use super::{CustomExecuteHandler, Operation};
-use crate::errors::{DeltaResult, DeltaTableError, unsupported_column_mapping_write};
+use crate::errors::{ColumnMappingOperation, DeltaResult, DeltaTableError};
 use crate::kernel::transaction::{CommitBuilder, CommitProperties, PROTOCOL, TableReference};
 use crate::kernel::{
     Action, DataType, MetadataExt, ProtocolExt as _, ProtocolInner, StructField, StructType,
@@ -288,12 +288,14 @@ impl CreateBuilder {
             .get(TableProperty::ColumnMappingMode.as_ref())
             .is_some_and(|value| value.is_some())
         {
-            return Err(unsupported_column_mapping_write(
+            return Err(DeltaTableError::unsupported_column_mapping(
+                ColumnMappingOperation::Write,
                 "CREATE TABLE with delta.columnMapping.mode",
             ));
         }
         if self.columns.iter().any(field_has_column_mapping_metadata) {
-            return Err(unsupported_column_mapping_write(
+            return Err(DeltaTableError::unsupported_column_mapping(
+                ColumnMappingOperation::Write,
                 "CREATE TABLE with column mapping metadata",
             ));
         }
@@ -445,6 +447,7 @@ mod tests {
     use super::*;
     use crate::table::config::TableProperty;
     use crate::writer::test_utils::get_delta_schema;
+    use delta_kernel::table_features::TableFeature;
     use tempfile::TempDir;
 
     #[tokio::test]
@@ -554,6 +557,35 @@ mod tests {
             .unwrap()
             .clone();
         assert_eq!(String::from("true"), append)
+    }
+
+    #[tokio::test]
+    async fn test_create_table_auto_enables_variant_type() {
+        let schema = StructType::try_new(vec![
+            StructField::new("id", DataType::INTEGER, true),
+            StructField::new("v", DataType::unshredded_variant(), true),
+        ])
+        .unwrap();
+
+        let table = CreateBuilder::new()
+            .with_location("memory:///")
+            .with_columns(schema.fields().cloned())
+            .await
+            .unwrap();
+
+        let protocol = table.snapshot().unwrap().protocol();
+        assert_eq!(protocol.min_reader_version(), 3);
+        assert_eq!(protocol.min_writer_version(), 7);
+        assert!(
+            protocol
+                .reader_features()
+                .is_some_and(|features| features.contains(&TableFeature::VariantType))
+        );
+        assert!(
+            protocol
+                .writer_features()
+                .is_some_and(|features| features.contains(&TableFeature::VariantType))
+        );
     }
 
     #[cfg(feature = "datafusion")]

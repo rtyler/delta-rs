@@ -132,10 +132,10 @@ mod local {
             &mut self,
             plan: &dyn ExecutionPlan,
         ) -> std::result::Result<bool, Self::Error> {
-            if let Some(exec) = plan.as_any().downcast_ref::<DataSourceExec>() {
+            if let Some(exec) = plan.downcast_ref::<DataSourceExec>() {
                 let files = get_scanned_files(exec);
                 self.scanned_files.extend(files);
-            } else if let Some(exec) = plan.as_any().downcast_ref::<DeltaScanExec>() {
+            } else if let Some(exec) = plan.downcast_ref::<DeltaScanExec>() {
                 self.keep_count = exec
                     .metrics()
                     .and_then(|m| m.sum_by_name("count_files_scanned").map(|v| v.as_usize()))
@@ -414,6 +414,156 @@ mod local {
             );
         }
 
+        Ok(())
+    }
+
+    const ISSUE_4467_SCENARIOS: &[&str] = &["s0", "s1", "s2"];
+    const ISSUE_4467_ZONES: &[&str] = &["z0", "z1"];
+    const ISSUE_4467_ROWS_PER_ZONE: usize = 5;
+    const ISSUE_4467_FILTERED_SCENARIOS: &[&str] = &["s0", "s1"];
+    const ISSUE_4467_FILTERED_ZONES: &[&str] = &["z0"];
+    const ISSUE_4467_FILTERED_IDXS: &[i64] = &[0, 1, 2];
+
+    fn issue_4467_quoted_values(values: &[&str]) -> String {
+        values
+            .iter()
+            .map(|value| format!("'{value}'"))
+            .collect::<Vec<_>>()
+            .join(", ")
+    }
+
+    fn issue_4467_int_values(values: &[i64]) -> String {
+        values
+            .iter()
+            .map(|value| value.to_string())
+            .collect::<Vec<_>>()
+            .join(", ")
+    }
+
+    async fn issue_4467_prepare_table(offset: i64) -> (tempfile::TempDir, DeltaTable) {
+        let mut scenarios = vec![];
+        let mut zones = vec![];
+        let mut idx = vec![];
+        let mut values = vec![];
+
+        for scenario in ISSUE_4467_SCENARIOS {
+            for zone in ISSUE_4467_ZONES {
+                for row_idx in 0..ISSUE_4467_ROWS_PER_ZONE {
+                    scenarios.push((*scenario).to_string());
+                    zones.push((*zone).to_string());
+                    idx.push(row_idx as i64);
+                    values.push(offset + values.len() as i64);
+                }
+            }
+        }
+
+        let schema = Arc::new(ArrowSchema::new(vec![
+            ArrowField::new("scenario", ArrowDataType::Utf8, false),
+            ArrowField::new("price_zone", ArrowDataType::Utf8, false),
+            ArrowField::new("idx", ArrowDataType::Int64, false),
+            ArrowField::new("val", ArrowDataType::Int64, false),
+        ]));
+        let batch = RecordBatch::try_new(
+            schema,
+            vec![
+                Arc::new(StringArray::from(scenarios)),
+                Arc::new(StringArray::from(zones)),
+                Arc::new(Int64Array::from(idx)),
+                Arc::new(Int64Array::from(values)),
+            ],
+        )
+        .expect("issue 4467 fixture batch should be valid");
+
+        prepare_table(
+            vec![batch],
+            SaveMode::Overwrite,
+            vec!["scenario".to_string()],
+        )
+        .await
+    }
+
+    async fn issue_4467_register_tables(
+        ctx: &SessionContext,
+    ) -> Result<(tempfile::TempDir, tempfile::TempDir)> {
+        let (left_dir, left_table) = issue_4467_prepare_table(0).await;
+        let (right_dir, right_table) = issue_4467_prepare_table(1_000_000).await;
+
+        ctx.register_table("issue_4467_left", left_table.table_provider().await?)?;
+        ctx.register_table("issue_4467_right", right_table.table_provider().await?)?;
+
+        Ok((left_dir, right_dir))
+    }
+
+    async fn issue_4467_count(ctx: &SessionContext, sql: &str) -> Result<i64> {
+        let batches = ctx.sql(sql).await?.collect().await?;
+        let schema = batches[0].schema();
+        let batch = arrow::compute::concat_batches(&schema, &batches)?;
+        Ok(batch
+            .column(0)
+            .as_any()
+            .downcast_ref::<Int64Array>()
+            .expect("count column should be Int64")
+            .value(0))
+    }
+
+    #[tokio::test]
+    async fn issue_4467_join_dynamic_filter_partition_key_keeps_expected_rows() -> Result<()> {
+        let ctx = SessionContext::new();
+        let (_left_dir, _right_dir) = issue_4467_register_tables(&ctx).await?;
+
+        let scenario_in = issue_4467_quoted_values(ISSUE_4467_FILTERED_SCENARIOS);
+        let zone_in = issue_4467_quoted_values(ISSUE_4467_FILTERED_ZONES);
+        let count = issue_4467_count(
+            &ctx,
+            &format!(
+                "
+            SELECT COUNT(*) AS count
+            FROM issue_4467_left l
+            INNER JOIN issue_4467_right r
+              ON l.scenario = r.scenario
+             AND l.price_zone = r.price_zone
+             AND l.idx = r.idx
+            WHERE l.scenario IN ({scenario_in})
+              AND l.price_zone IN ({zone_in})
+            "
+            ),
+        )
+        .await?;
+
+        let expected_rows = (ISSUE_4467_FILTERED_SCENARIOS.len()
+            * ISSUE_4467_FILTERED_ZONES.len()
+            * ISSUE_4467_ROWS_PER_ZONE) as i64;
+        assert_eq!(count, expected_rows);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn issue_4467_join_dynamic_filter_idx_only_keeps_expected_rows() -> Result<()> {
+        let ctx = SessionContext::new();
+        let (_left_dir, _right_dir) = issue_4467_register_tables(&ctx).await?;
+
+        let idx_in = issue_4467_int_values(ISSUE_4467_FILTERED_IDXS);
+        let count = issue_4467_count(
+            &ctx,
+            &format!(
+                "
+            SELECT COUNT(*) AS count
+            FROM issue_4467_left l
+            INNER JOIN issue_4467_right r
+              ON l.scenario = r.scenario
+             AND l.idx = r.idx
+            WHERE l.idx IN ({idx_in})
+            "
+            ),
+        )
+        .await?;
+
+        // `price_zone` is absent from the join keys. Each matching scenario and idx row
+        // joins every left zone to every right zone.
+        let expected_fanout = ISSUE_4467_SCENARIOS.len()
+            * ISSUE_4467_FILTERED_IDXS.len()
+            * ISSUE_4467_ZONES.len().pow(2);
+        assert_eq!(count, expected_fanout as i64);
         Ok(())
     }
 
@@ -765,17 +915,28 @@ mod local {
             )),
             Arc::new(decimal),
             //Convert to seconds
+            Arc::new(
+                TimestampMicrosecondArray::from_iter(
+                    (0..not_null_rows)
+                        .map(|x| Some(((x + offset) * 1_000_000) as i64))
+                        .chain((0..null_rows).map(|_| None)),
+                )
+                .with_timezone("UTC"),
+            ),
             Arc::new(TimestampMicrosecondArray::from_iter(
                 (0..not_null_rows)
                     .map(|x| Some(((x + offset) * 1_000_000) as i64))
                     .chain((0..null_rows).map(|_| None)),
             )),
             #[cfg(feature = "nanosecond-timestamps")]
-            Arc::new(TimestampNanosecondArray::from_iter(
-                (0..not_null_rows)
-                    .map(|x| Some(((x + offset) * 1_000_000_000) as i64))
-                    .chain((0..null_rows).map(|_| None)),
-            )),
+            Arc::new(
+                TimestampNanosecondArray::from_iter(
+                    (0..not_null_rows)
+                        .map(|x| Some(((x + offset) * 1_000_000_000) as i64))
+                        .chain((0..null_rows).map(|_| None)),
+                )
+                .with_timezone("UTC"),
+            ),
             Arc::new(Date32Array::from_iter(
                 (0..not_null_rows)
                     .map(|x| Some((x + offset) as i32))
@@ -796,13 +957,18 @@ mod local {
             ArrowField::new("decimal", ArrowDataType::Decimal128(10, 2), true),
             ArrowField::new(
                 "timestamp",
+                ArrowDataType::Timestamp(TimeUnit::Microsecond, Some("UTC".into())),
+                true,
+            ),
+            ArrowField::new(
+                "timestamp_ntz",
                 ArrowDataType::Timestamp(TimeUnit::Microsecond, None),
                 true,
             ),
             #[cfg(feature = "nanosecond-timestamps")]
             ArrowField::new(
                 "timestamp_nanos",
-                ArrowDataType::Timestamp(TimeUnit::Nanosecond, None),
+                ArrowDataType::Timestamp(TimeUnit::Nanosecond, Some("UTC".into())),
                 true,
             ),
             ArrowField::new("date", ArrowDataType::Date32, true),
@@ -886,7 +1052,8 @@ mod local {
         assert_eq!(metrics.num_scanned_files(), 3);
         assert_eq!(metrics.num_scanned_files(), metrics.keep_count);
 
-        // (Column name, value from file 1, value from file 2, value from file 3, non existent value)
+        // For each type to test, provide the column name and a
+        // function to generate a valid value from an i64.
         let tests = [
             TestCase::new("utf8", |value| {
                 lit(ScalarValue::Utf8View(Some(value.to_string())))
@@ -897,12 +1064,21 @@ mod local {
             TestCase::new("int8", |value| lit(value as i8)),
             TestCase::new("float64", |value| lit(value as f64)),
             TestCase::new("float32", |value| lit(value as f32)),
-            TestCase::new("timestamp", |value| {
+            TestCase::new("timestamp_ntz", |value| {
                 lit(TimestampMicrosecond(Some(value * 1_000_000), None))
+            }),
+            TestCase::new("timestamp", |value| {
+                lit(TimestampMicrosecond(
+                    Some(value * 1_000_000),
+                    Some("UTC".into()),
+                ))
             }),
             #[cfg(feature = "nanosecond-timestamps")]
             TestCase::new("timestamp_nanos", |value| {
-                lit(TimestampNanosecond(Some(value * 1_000_000_000), None))
+                lit(TimestampNanosecond(
+                    Some(value * 1_000_000_000),
+                    Some("UTC".into()),
+                ))
             }),
             // TODO: I think decimal statistics are being written to the log incorrectly. The underlying i128 is written
             // not the proper string representation as specified by the precision and scale
@@ -926,14 +1102,8 @@ mod local {
             let column = column.to_owned();
             // TODO: The following types don't have proper stats written.
             // See issue #1208 for decimal type
-            // See issue #1209 for dates
             // Min and Max is not calculated for binary columns. This matches the Spark writer
-            if column == "decimal"
-                || column == "date"
-                || column == "binary"
-                || column == "timestamp"
-                || (cfg!(feature = "nanosecond-timestamps") && column == "timestamp_nanos")
-            {
+            if column == "decimal" || column == "binary" {
                 continue;
             }
             println!("[Unwrapped] Test Column: {column} value: {file1_value}");
@@ -994,11 +1164,20 @@ mod local {
             TestCase::new_wrapped("float64", |value| lit(value as f64)),
             TestCase::new_wrapped("float32", |value| lit(value as f32)),
             TestCase::new_wrapped("timestamp", |value| {
+                lit(TimestampMicrosecond(
+                    Some(value * 1_000_000),
+                    Some("UTC".into()),
+                ))
+            }),
+            TestCase::new_wrapped("timestamp_ntz", |value| {
                 lit(TimestampMicrosecond(Some(value * 1_000_000), None))
             }),
             #[cfg(feature = "nanosecond-timestamps")]
             TestCase::new_wrapped("timestamp_nanos", |value| {
-                lit(TimestampNanosecond(Some(value * 1_000_000_000), None))
+                lit(TimestampNanosecond(
+                    Some(value * 1_000_000_000),
+                    Some("UTC".into()),
+                ))
             }),
             // TODO: I think decimal statistics are being written to the log incorrectly. The underlying i128 is written
             // not the proper string representation as specified by the precision and scale
@@ -1023,7 +1202,6 @@ mod local {
             // TODO: Float and decimal partitions are not supported by the writer
             // binary fails since arrow does not implement a natural order
             // The current Datafusion pruning implementation does not work for binary columns since they do not have a natural order. See #1214
-            // Timestamp and date are disabled since the hive path contains illegal Windows values. see #1215
             if column == "int64"
                 || column == "int32"
                 || column == "int16"
@@ -1032,9 +1210,6 @@ mod local {
                 || column == "float64"
                 || column == "decimal"
                 || column == "binary"
-                || column == "timestamp"
-                || column == "date"
-                || (cfg!(feature = "nanosecond-timestamps") && column == "timestamp_nanos")
             {
                 continue;
             }
@@ -1961,6 +2136,82 @@ async fn test_schema_merge_generated_column_referencing_missing_column_e2e() {
         ],
         &batches
     );
+}
+
+/// Write and then read back Arrow fixed-size list data.
+#[tokio::test]
+async fn test_fixed_size_list_round_trip() -> Result<()> {
+    let list_size = 2;
+    // Default arrow-rs item field is named "item" but delta-rs expects "element"
+    let item_field = ArrowField::new_list_field(ArrowDataType::Int32, true);
+    let arrow_schema = Arc::new(ArrowSchema::new(vec![ArrowField::new_fixed_size_list(
+        "xs",
+        item_field.clone(),
+        list_size,
+        true,
+    )]));
+
+    let make_batch = |list_values: &[Vec<i32>]| -> Result<RecordBatch> {
+        let mut builder = FixedSizeListBuilder::with_capacity(
+            PrimitiveBuilder::<types::Int32Type>::with_capacity(
+                list_values.len() * (list_size as usize),
+            ),
+            list_size,
+            list_values.len(),
+        )
+        .with_field(item_field.clone());
+        for list in list_values.iter() {
+            for value in list.iter() {
+                builder.values().append_value(*value);
+            }
+            builder.append(true);
+        }
+        let fixed_size_list = Arc::new(builder.finish());
+        Ok(RecordBatch::try_new(
+            arrow_schema.clone(),
+            vec![fixed_size_list],
+        )?)
+    };
+
+    // Write table with some initial data
+    let initial_values: Vec<Vec<i32>> = vec![vec![0, 1], vec![2, 3], vec![4, 5]];
+    let table: DeltaTable = DeltaTable::new_in_memory()
+        .write(vec![make_batch(&initial_values)?])
+        .await?;
+
+    // Append more data
+    let appended_values: Vec<Vec<i32>> = vec![vec![6, 7], vec![8, 9]];
+    let table = table.write(vec![make_batch(&appended_values)?]).await?;
+
+    let ctx = SessionContext::new();
+    table.update_datafusion_session(&ctx.state())?;
+    ctx.register_table("test", table.table_provider().await?)?;
+    let batches: Vec<RecordBatch> = ctx.sql("select * from test").await?.collect().await?;
+
+    let schema = batches[0].schema();
+    let list_field = schema.field_with_name("xs")?;
+    let ArrowDataType::List(inner) = list_field.data_type() else {
+        panic!("Expected 'xs' to be read back as a list typed column");
+    };
+    assert_eq!(inner.data_type(), &ArrowDataType::Int32);
+
+    assert_batches_sorted_eq!(
+        #[rustfmt::skip]
+        &[
+            "+--------+",
+            "| xs     |",
+            "+--------+",
+            "| [0, 1] |",
+            "| [2, 3] |",
+            "| [4, 5] |",
+            "| [6, 7] |",
+            "| [8, 9] |",
+            "+--------+",
+        ],
+        &batches
+    );
+
+    Ok(())
 }
 
 mod date_partitions {

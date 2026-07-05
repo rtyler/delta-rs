@@ -1,6 +1,6 @@
 [package]
 name = "deltalake-core"
-version = "0.32.2"
+version = "1.0.0"
 authors.workspace = true
 keywords.workspace = true
 readme.workspace = true
@@ -18,6 +18,13 @@ features = ["datafusion", "json"]
 deltalake-derive = { version = "1", path = "../derive" }
 
 delta_kernel.workspace = true
+
+# Incompatible dependencies were introduced into our transitives:
+# <https://github.com/dropbox/rust-brotli/issues/256>
+alloc-stdlib = "=0.2.2"
+brotli-decompressor = "=5.0.1"
+##
+
 
 # arrow
 arrow = { workspace = true }
@@ -96,6 +103,7 @@ ctor = "0"
 deltalake-test = { path = "../test" }
 dotenvy = "0"
 fs_extra = "1.2.0"
+parquet = { workspace = true, features = ["variant_experimental"] }
 pretty_assertions = "1.2.1"
 pretty_env_logger = "0.5.0"
 rstest = { version = "0.26.1" }
@@ -149,4 +157,4 @@ name = "json_parsing"
 harness = false
 
 [package.metadata.cargo-machete]
-ignored = ["foyer"]
+ignored = ["foyer", "alloc-stdlib", "brotli-decompressor"]
