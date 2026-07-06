@@ -9,13 +9,13 @@ use delta_kernel::engine::parse_json as arrow_parse_json;
 use delta_kernel::{
     EngineData, FileDataReadResultIterator, FileMeta, FilteredEngineData, JsonHandler,
     ParquetHandler, PredicateRef,
-    engine::default::{
+    error::DeltaResult as KernelResult,
+    schema::SchemaRef,
+};
+use delta_kernel_default_engine::{
         executor::tokio::{TokioBackgroundExecutor, TokioMultiThreadExecutor},
         json::DefaultJsonHandler,
         parquet::DefaultParquetHandler,
-    },
-    error::DeltaResult as KernelResult,
-    schema::SchemaRef,
 };
 use itertools::Itertools;
 use tokio::runtime::{Handle, RuntimeFlavor};
