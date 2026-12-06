@@ -20,7 +20,7 @@ pipeline {
       parallel {
         stage('Lint') {
           agent {
-            label "freebsd && rust"
+            label "rust"
           }
 
           steps {
@@ -28,9 +28,20 @@ pipeline {
           }
         }
 
+        stage('BSD') {
+          agent {
+            label 'freebsd && rust'
+          }
+          steps {
+            // A small sanity check to make sure that we continue to build on
+            // FreeBSD even when the other stages run on Linux
+            sh 'gmake -C ci check'
+          }
+        }
+
         stage('Test') {
           agent {
-            label "freebsd && rust"
+            label "rust"
           }
 
           options {
